@@ -49,6 +49,14 @@ OVERVIEW_MAX_AGE = 120
 OVERVIEW_TIMEOUT = 75
 AUDIT_TIMEOUT = 18
 AUDIT_READERS = threading.BoundedSemaphore(4)
+API_DOCS_ASSETS = {
+    "/api-docs": ("api-docs.html", "text/html; charset=utf-8"),
+    "/api-docs/": ("api-docs.html", "text/html; charset=utf-8"),
+    "/api-docs/assets/api-docs.css": ("api-docs.css", "text/css; charset=utf-8"),
+    "/api-docs/assets/api-docs.js": ("api-docs.js", "text/javascript; charset=utf-8"),
+}
+API_DOCS_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
 def read_config():
@@ -518,14 +526,14 @@ class PanelHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
-    def send_security_headers(self):
+    def send_security_headers(self, csp=None):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Strict-Transport-Security", "max-age=31536000")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+            csp or "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
         )
 
     def send_json(self, code, payload, extra_headers=None):
@@ -606,6 +614,23 @@ class PanelHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path
+
+        if path in API_DOCS_ASSETS:
+            filename, media_type = API_DOCS_ASSETS[path]
+            try:
+                with open(os.path.join(WEB_DIR, filename), "rb") as asset:
+                    body = asset.read()
+            except OSError:
+                self.send_json(503, {"error": "Документация API временно недоступна"})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", media_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-cache")
+            self.send_security_headers(API_DOCS_CSP)
+            self.end_headers()
+            self.wfile.write(body)
+            return
 
         if path in ("/", "/index.html"):
             with open(os.path.join(WEB_DIR, "index.html"), "rb") as f:

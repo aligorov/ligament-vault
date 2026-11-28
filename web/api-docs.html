@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Документация API · Ligament Vault</title>
+  <link rel="stylesheet" href="/api-docs/assets/api-docs.css">
+  <script src="/api-docs/assets/api-docs.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#docs-content">Перейти к описанию запроса</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand" aria-label="Ligament Vault">
+        <span class="brand-mark" aria-hidden="true">LV</span>
+        <span>Ligament Vault</span>
+      </div>
+      <nav class="topbar-links" aria-label="Ссылки панели">
+        <a href="/" class="doc-button quiet">К панели</a>
+        <a href="/api/v1/openapi.json" class="doc-button quiet" download="ligament-vault-openapi.json">Скачать OpenAPI JSON</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="docs-shell">
+    <div class="docs-intro">
+      <h1>Документация API</h1>
+      <p>Найдите операцию, заполните параметры и проверьте ответ сервера.</p>
+    </div>
+
+    <div class="status-row">
+      <p id="docs-status" class="doc-status" role="status">Загружаем документацию…</p>
+      <button id="docs-retry" class="doc-button quiet" type="button" hidden>Повторить</button>
+      <a id="docs-login" class="doc-button primary" href="/" hidden>Войти в панель</a>
+    </div>
+
+    <div id="docs-app" class="docs-layout">
+      <aside class="docs-sidebar" aria-labelledby="docs-results-heading">
+        <div class="docs-sidebar-top">
+          <div class="index-heading">
+            <h2 id="docs-results-heading">Запросы</h2>
+            <span id="docs-count" class="docs-count" aria-live="polite"></span>
+          </div>
+          <form id="docs-search-form" class="index-filters" role="search" aria-label="Поиск запросов API">
+            <label class="sr-only" for="docs-search">Поиск по запросам</label>
+            <input id="docs-search" type="search" placeholder="Название, путь или метод" autocomplete="off" spellcheck="false">
+            <label class="sr-only" for="docs-method">Метод HTTP</label>
+            <select id="docs-method">
+              <option value="">Все методы</option>
+              <option value="get">GET</option>
+              <option value="post">POST</option>
+            </select>
+          </form>
+        </div>
+        <nav id="docs-nav" class="docs-nav" aria-label="Разделы API"></nav>
+        <p id="docs-empty" class="docs-empty" hidden>Запросы не найдены. Попробуйте изменить поиск или метод.</p>
+      </aside>
+      <main id="docs-content" class="docs-content" tabindex="-1" aria-label="Описание запроса"></main>
+    </div>
+    <noscript><p class="docs-empty">Для просмотра документации включите JavaScript.</p></noscript>
+  </div>
+</body>
+</html>
