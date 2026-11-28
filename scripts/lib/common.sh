@@ -380,7 +380,7 @@ acquire_ops_lock() {
     if [[ "${DRY_RUN:-false}" == true ]]; then export OPS_LOCK_HELD_BY_PARENT=true; return 0; fi
     lock_control_db || return 1
     case "$op_name" in
-        scale|sync-config|upgrade|rollback) live=true ;;
+        scale|sync-config|upgrade|rollback|audit-prepare) live=true ;;
         install|pki) [[ ! -f "${CONFIG_ROOT:-$SCRIPT_DIR}/.cluster_installed" ]] || live=true ;;
     esac
     if [[ "$live" == true ]]; then

@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, urlparse
 REPO_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 WEB_DIR = os.path.abspath(os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(REPO_DIR, "scripts", "lib"))
+from audit_filters import encode_cursor, parse_audit_query
 from config_db import Store
 from node_address import valid_node_address
 
@@ -46,6 +47,8 @@ MAX_TASKS_KEEP = 20
 MAX_TASK_LOG_LINES = 5000
 OVERVIEW_MAX_AGE = 120
 OVERVIEW_TIMEOUT = 75
+AUDIT_TIMEOUT = 18
+AUDIT_READERS = threading.BoundedSemaphore(4)
 
 
 def read_config():
@@ -64,6 +67,64 @@ def node_inventory(raw):
             address, dc, name = fields
             nodes.append({"node": name, "ip": address, "dc": dc})
     return nodes
+
+
+def run_audit_query(request):
+    command = ["bash", os.path.join(REPO_DIR, "scripts", "ops", "audit-query.sh")]
+    with subprocess.Popen(
+        command, cwd=REPO_DIR, env={**os.environ, "CONFIG_ROOT": CONFIG_ROOT},
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        text=True, encoding="utf-8", start_new_session=True,
+    ) as process:
+        try:
+            output, _ = process.communicate(json.dumps(request, ensure_ascii=False), timeout=AUDIT_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.communicate()
+            raise
+        if process.returncode != 0:
+            raise ValueError("Audit subprocess failed")
+    result = json.loads(output)
+    if not isinstance(result, dict):
+        raise ValueError("Invalid audit response")
+    return result
+
+
+def audit_page(query):
+    try:
+        filters, request = parse_audit_query(query)
+    except ValueError as exc:
+        return 400, {"code": "invalid_audit_filters", "error": str(exc)}
+    not_ready = {"code": "audit_not_ready", "error": "Журнал ещё не подключён. Выполните настройку журнала на контроллере."}
+    unavailable = {"code": "audit_unavailable", "error": "Не удалось прочитать журнал. Повторите запрос."}
+    if not os.path.exists(os.path.join(CONFIG_ROOT, ".cluster_installed")):
+        return 503, not_ready
+    if not AUDIT_READERS.acquire(blocking=False):
+        return 503, unavailable
+    try:
+        result = run_audit_query(request)
+        if result.get("code") == "audit_not_ready":
+            return 503, not_ready
+        items = result.get("items")
+        if (not isinstance(items, list) or len(items) > request["limit"]
+                or not isinstance(result.get("has_more"), bool)
+                or not all(isinstance(item, dict) and isinstance(item.get("received_at"), str)
+                           and isinstance(item.get("event_id"), str) for item in items)):
+            return 503, unavailable
+        next_cursor = None
+        if items and result["has_more"]:
+            last = items[-1]
+            next_cursor = encode_cursor(filters, last["received_at"], last["event_id"])
+        nodes = node_inventory(read_config().get("CLUSTER_NODES", ""))
+        return 200, {"items": items, "next_cursor": next_cursor, "nodes": [node["node"] for node in nodes],
+                     "from": filters["from"], "to": filters["to"]}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 503, unavailable
+    finally:
+        AUDIT_READERS.release()
 
 
 def parse_cluster_health(output, inventory):
@@ -579,6 +640,16 @@ class PanelHandler(BaseHTTPRequestHandler):
                 self.send_json(401, {"error": "Требуется авторизация"})
             return
 
+        if path == "/api/v1/openapi.json":
+            try:
+                with open(os.path.join(WEB_DIR, "openapi.json"), encoding="utf-8") as spec:
+                    schema = json.load(spec)
+            except (OSError, ValueError):
+                self.send_json(503, {"error": "Описание OpenAPI временно недоступно"})
+                return
+            self.send_json(200, schema)
+            return
+
         if path == "/api/v1/overview":
             cenv = read_config()
             installed = os.path.exists(os.path.join(CONFIG_ROOT, ".cluster_installed"))
@@ -622,6 +693,10 @@ class PanelHandler(BaseHTTPRequestHandler):
                     **overview,
                 },
             )
+            return
+
+        if path == "/api/v1/audit/events":
+            self.send_json(*audit_page(parsed.query))
             return
 
         if path == "/api/v1/users":
@@ -1002,6 +1077,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                 "backup-verify": ("Проверка восстановления из внешнего S3 (verify-restore)", ["bash", os.path.join(REPO_DIR, "scripts/ops/backup-job.sh"), "verify-restore"]),
                 "upgrade": ("Rolling-обновление кластера", [ligactl, "upgrade", "--yes"]),
                 "self-update": ("Обновление Ligament Vault с GitHub", [ligactl, "panel", "update", "--defer-restart"]),
+                "prepare-client-audit": ("Подключение журнала действий", [ligactl, "audit", "prepare"]),
             }
             if action == "scale-add":
                 ip = str(body.get("ip", "")).strip()

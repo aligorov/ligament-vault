@@ -98,6 +98,9 @@ jobs:
           [[ "${BAD_CODE}" == "401" || "${BAD_CODE}" == "403" ]]
           UNAUTH_CODE=$(curl -ks -o /dev/null -w '%{http_code}' https://127.0.0.1:18443/api/v1/overview)
           [[ "${UNAUTH_CODE}" == "401" ]]
+          for endpoint in audit/events openapi.json; do
+            [[ $(curl -ks -o /dev/null -w '%{http_code}' "https://127.0.0.1:18443/api/v1/${endpoint}") == "401" ]]
+          done
           INJ_CODE=$(curl -ks -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${EXTRACTED_PW}" -H "Content-Type: application/json" -d '{"DOMAIN":"evil.com\nRUN_CMD=id"}' https://127.0.0.1:18443/api/v1/config)
           [[ "${INJ_CODE}" == "400" ]]
 
@@ -106,6 +109,10 @@ jobs:
             -d "{\"username\":\"admin\",\"password\":\"${EXTRACTED_PW}\"}" | jq -e '.ok == true'
           curl -ksf -H "Authorization: Bearer ${EXTRACTED_PW}" https://127.0.0.1:18443/api/v1/overview \
             | jq -e '.config.CLUSTER_SLUG == "ligament-vault" and .backup_configured == false'
+          curl -ksf -H "Authorization: Bearer ${EXTRACTED_PW}" https://127.0.0.1:18443/api/v1/openapi.json \
+            | jq -e '.openapi == "3.1.0" and (.paths["/api/v1/audit/events"].get.operationId | type == "string")'
+          curl -ks -H "Authorization: Bearer ${EXTRACTED_PW}" https://127.0.0.1:18443/api/v1/audit/events \
+            | jq -e '.code == "audit_not_ready"'
 
           # Save S3 backup config with special chars ($, ", \) and verify age decrypt round-trip + overview
           python3 - "${EXTRACTED_PW}" <<'PYEOF'

@@ -1,0 +1,2502 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ligament Vault Control Panel API",
+    "version": "1.0.0",
+    "description": "HTTPS API административной панели Ligament Vault. URL относительно текущего домена и порта панели."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Служебные",
+      "description": "Проверка доступности и контракт API."
+    },
+    {
+      "name": "Авторизация"
+    },
+    {
+      "name": "Кластер"
+    },
+    {
+      "name": "Пользователи"
+    },
+    {
+      "name": "Журнал действий"
+    },
+    {
+      "name": "Задачи"
+    }
+  ],
+  "security": [
+    {
+      "PanelSession": []
+    },
+    {
+      "LegacyBearer": []
+    }
+  ],
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "Служебные"
+        ],
+        "operationId": "getHealth",
+        "summary": "Проверить доступность процесса панели",
+        "description": "Проверяет доступность процесса панели. Состояние кластера возвращает `/api/v1/overview`.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "tags": [
+          "Служебные"
+        ],
+        "operationId": "getOpenApi",
+        "summary": "Получить полный контракт API",
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenApiDocument"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/session": {
+      "get": {
+        "tags": [
+          "Авторизация"
+        ],
+        "operationId": "getSession",
+        "summary": "Проверить текущую сессию",
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Сессия отсутствует или истекла.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoSessionResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Временно превышен лимит неудачных Bearer-запросов.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoSessionResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": [
+          "Авторизация"
+        ],
+        "operationId": "login",
+        "summary": "Войти в панель",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthenticationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "Выдаёт `lv_session` с `HttpOnly`, `Secure`, `SameSite=Strict` и сроком действия 12 часов.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "Авторизация"
+        ],
+        "operationId": "logout",
+        "summary": "Завершить сессию панели",
+        "description": "Удаляет сессию по cookie, если она есть.",
+        "security": [
+          {
+            "PanelSession": []
+          },
+          {}
+        ],
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "Удаляет сессионную cookie.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/overview": {
+      "get": {
+        "tags": [
+          "Кластер"
+        ],
+        "operationId": "getOverview",
+        "summary": "Получить конфигурацию и состояние кластера",
+        "description": "`inventory` возвращается из базы настроек. `health` равен `null` до первого завершённого опроса и может содержать последний результат при устаревании.",
+        "parameters": [
+          {
+            "name": "live",
+            "in": "query",
+            "description": "`1` запускает фоновый опрос, если он ещё не идёт. Повторяйте запрос без `live=1` для чтения результата.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1"
+              ],
+              "default": "0"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/connect": {
+      "post": {
+        "tags": [
+          "Кластер"
+        ],
+        "operationId": "connectNode",
+        "summary": "Подключить VPS по DNS-имени или IPv4",
+        "description": "Проверяет SSH на узле, подготавливает VPS и добавляет его в инвентарь. В установленном кластере `auto_join: true` запускает задачу ввода узла.",
+        "security": [
+          {
+            "PanelSession": [],
+            "CSRF": []
+          },
+          {
+            "LegacyBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectNode"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectedNode"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/remove": {
+      "post": {
+        "tags": [
+          "Кластер"
+        ],
+        "operationId": "removeNode",
+        "summary": "Вывести ноду из кластера",
+        "security": [
+          {
+            "PanelSession": [],
+            "CSRF": []
+          },
+          {
+            "LegacyBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveNode"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemovedNode"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/replace": {
+      "post": {
+        "tags": [
+          "Кластер"
+        ],
+        "operationId": "replaceNode",
+        "summary": "Заменить ноду",
+        "security": [
+          {
+            "PanelSession": [],
+            "CSRF": []
+          },
+          {
+            "LegacyBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceNode"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplacedNode"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/config": {
+      "post": {
+        "tags": [
+          "Кластер"
+        ],
+        "operationId": "updateConfiguration",
+        "summary": "Сохранить настройки контроллера",
+        "description": "Передаются только изменяемые поля. Для применения настроек на нодах доступна задача `sync-config`. Пустые значения для секретов сохраняют прежнее значение.",
+        "security": [
+          {
+            "PanelSession": [],
+            "CSRF": []
+          },
+          {
+            "LegacyBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigurationUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/storage/s3-folder": {
+      "post": {
+        "tags": [
+          "Кластер"
+        ],
+        "operationId": "createExternalS3Folder",
+        "summary": "Подключить внешний S3 как виртуальную папку",
+        "description": "Кластер должен быть установлен. Этот запрос подключает клиентскую папку, а параметры S3 для резервных копий записываются через `/api/v1/config`.",
+        "security": [
+          {
+            "PanelSession": [],
+            "CSRF": []
+          },
+          {
+            "LegacyBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewS3Folder"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/S3FolderCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/users": {
+      "get": {
+        "tags": [
+          "Пользователи"
+        ],
+        "operationId": "listUsers",
+        "summary": "Получить пользователей и доступные папки SFTPGo",
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Users"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Пользователи"
+        ],
+        "operationId": "createUser",
+        "summary": "Создать пользователя SFTPGo",
+        "security": [
+          {
+            "PanelSession": [],
+            "CSRF": []
+          },
+          {
+            "LegacyBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUser"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/users/action": {
+      "post": {
+        "tags": [
+          "Пользователи"
+        ],
+        "operationId": "applyUserAction",
+        "summary": "Изменить статус, отключить сессии или задать квоту",
+        "security": [
+          {
+            "PanelSession": [],
+            "CSRF": []
+          },
+          {
+            "LegacyBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserAction"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/audit/events": {
+      "get": {
+        "tags": [
+          "Журнал действий"
+        ],
+        "operationId": "listAuditEvents",
+        "summary": "Найти события пользователей с любых нод",
+        "description": "Страница упорядочена от новых событий к старым по времени приёма. Фильтры применяются совместно. По умолчанию запрашиваются последние 24 часа. Максимальный период запроса составляет 31 день. Передавайте `next_cursor` с теми же фильтрами и границами периода для чтения следующей страницы.",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Начало диапазона по времени приёма, включительно. Укажите часовой пояс.",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Конец диапазона по времени приёма, исключительно. Укажите часовой пояс.",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Поиск буквальной подстроки без учёта регистра по логину, адресу, пути или ID соединения.",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "client",
+            "in": "query",
+            "description": "Точный логин пользователя.",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "operation",
+            "in": "query",
+            "description": "Код операции SFTPGo.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "login",
+                "connection_failed",
+                "Upload",
+                "Download",
+                "Rename",
+                "Remove",
+                "Mkdir",
+                "Rmdir",
+                "Symlink",
+                "Chmod",
+                "Chown",
+                "Chtimes",
+                "Copy"
+              ]
+            }
+          },
+          {
+            "name": "result",
+            "in": "query",
+            "description": "Успешная операция или ошибка.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "error"
+              ]
+            }
+          },
+          {
+            "name": "protocol",
+            "in": "query",
+            "description": "Протокол подключения. Допустимы SFTP, FTP, FTPS, SSH, HTTP, HTTPS, DAV, WEBDAV и SCP без учёта регистра.",
+            "schema": {
+              "type": "string",
+              "examples": [
+                "SFTP",
+                "FTP",
+                "FTPS",
+                "SSH",
+                "HTTP",
+                "HTTPS",
+                "DAV",
+                "WEBDAV",
+                "SCP"
+              ]
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "description": "Имя ноды из инвентаря.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,32}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Количество записей на странице.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Непрозрачный курсор из предыдущей страницы.",
+            "schema": {
+              "type": "string",
+              "maxLength": 2048,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректные фильтры журнала.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "Журнал не подготовлен (`audit_not_ready`) или недоступен (`audit_unavailable`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks": {
+      "get": {
+        "tags": [
+          "Задачи"
+        ],
+        "operationId": "listTasks",
+        "summary": "Получить последние десять задач панели",
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tasks"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{task_id}": {
+      "get": {
+        "tags": [
+          "Задачи"
+        ],
+        "operationId": "getTask",
+        "summary": "Получить состояние и строки вывода задачи",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Начальное смещение в журнале задачи. Для следующего запроса используйте `next_offset`.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskLog"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/start": {
+      "post": {
+        "tags": [
+          "Задачи"
+        ],
+        "operationId": "startTask",
+        "summary": "Запустить задачу панели",
+        "description": "Для просмотра результата передайте выданный `task_id` в запрос состояния задачи.",
+        "security": [
+          {
+            "PanelSession": [],
+            "CSRF": []
+          },
+          {
+            "LegacyBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Запрос выполнен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskStarted"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "PanelSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "lv_session",
+        "description": "Сессионная cookie из ответа на вход. Предпочтительна для браузера."
+      },
+      "CSRF": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-CSRF-Token",
+        "description": "Для изменяющих запросов с сессионной cookie. Значение выдаётся при входе или чтении сессии."
+      },
+      "LegacyBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Совместимый режим автоматизации. Значением токена является пароль администратора панели. Передавайте только по HTTPS. CSRF для Bearer не требуется."
+      }
+    },
+    "responses": {
+      "Unauthenticated": {
+        "description": "Требуется вход или переданы неверные учётные данные.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Сессия истекла или не указан корректный CSRF-токен.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Лимит попыток превышен. Повторите запрос позже.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "BadRequest": {
+        "description": "Неверные входные данные или действие сейчас недоступно.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "Изменились данные или другая задача уже выполняется.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Ошибка выполнения запроса.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Ресурс не найден.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "Документ API временно недоступен.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AuditError": {
+        "type": "object",
+        "required": [
+          "error",
+          "code"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_audit_filters",
+              "audit_not_ready",
+              "audit_unavailable"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "Ok": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "AuthenticationRequest": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "AuthenticationResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "csrf"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "csrf": {
+            "description": "Токен для заголовка `X-CSRF-Token`.",
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "SessionResponse": {
+        "type": "object",
+        "required": [
+          "authenticated",
+          "csrf"
+        ],
+        "properties": {
+          "authenticated": {
+            "const": true
+          },
+          "csrf": {
+            "description": "Для Bearer-запроса без сессионной cookie может быть пустым.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NoSessionResponse": {
+        "type": "object",
+        "required": [
+          "authenticated"
+        ],
+        "properties": {
+          "authenticated": {
+            "const": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeInventory": {
+        "type": "object",
+        "required": [
+          "node",
+          "ip",
+          "dc"
+        ],
+        "properties": {
+          "node": {
+            "type": "string"
+          },
+          "ip": {
+            "description": "DNS-имя или IPv4. Поле сохраняет историческое имя `ip`.",
+            "type": "string"
+          },
+          "dc": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeHealth": {
+        "type": "object",
+        "required": [
+          "node",
+          "ip",
+          "dc",
+          "ssh",
+          "etcd",
+          "patroni_role",
+          "haproxy",
+          "swfs_volume",
+          "swfs_filer",
+          "sftpgo",
+          "disk_root",
+          "ntp_offset"
+        ],
+        "properties": {
+          "node": {
+            "type": "string"
+          },
+          "ip": {
+            "description": "DNS-имя или IPv4. Поле сохраняет историческое имя `ip`.",
+            "type": "string"
+          },
+          "dc": {
+            "type": "string"
+          },
+          "ssh": {
+            "type": "string",
+            "enum": [
+              "OK",
+              "DOWN"
+            ]
+          },
+          "etcd": {
+            "type": "string",
+            "enum": [
+              "OK",
+              "DOWN",
+              "SKIP"
+            ]
+          },
+          "patroni_role": {
+            "description": "Роль Patroni или результат диагностики: `primary`, `master`, `replica`, `standby_leader`, `DOWN`, `ERR`.",
+            "type": "string"
+          },
+          "haproxy": {
+            "type": "string"
+          },
+          "swfs_volume": {
+            "type": "string"
+          },
+          "swfs_filer": {
+            "type": "string"
+          },
+          "sftpgo": {
+            "type": "string"
+          },
+          "disk_root": {
+            "type": "string"
+          },
+          "ntp_offset": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublicTLS": {
+        "type": "object",
+        "required": [
+          "state",
+          "days_remaining"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "valid",
+              "invalid",
+              "unavailable"
+            ]
+          },
+          "days_remaining": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ClusterHealth": {
+        "type": "object",
+        "required": [
+          "nodes",
+          "pg_primaries",
+          "pg_sync_standbys",
+          "pg_sync_target",
+          "etcd_healthy_voters",
+          "etcd_expected_voters",
+          "swfs_replication_healthy",
+          "swfs_replication_policy",
+          "ssl_days_remaining",
+          "last_backup",
+          "backup_status",
+          "last_backup_at",
+          "warnings",
+          "errors",
+          "public_tls"
+        ],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeHealth"
+            }
+          },
+          "pg_primaries": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pg_sync_standbys": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pg_sync_target": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "etcd_healthy_voters": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "etcd_expected_voters": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "swfs_replication_healthy": {
+            "type": "boolean"
+          },
+          "swfs_replication_policy": {
+            "description": "Трёхзначный код размещения SeaweedFS.",
+            "type": "string",
+            "pattern": "^[0-9]{3}$"
+          },
+          "ssl_days_remaining": {
+            "description": "Срок локального файла сертификата для CLI. Для публичной проверки используйте `public_tls`.",
+            "type": "string"
+          },
+          "last_backup": {
+            "type": "string"
+          },
+          "backup_status": {
+            "type": "string",
+            "enum": [
+              "not_configured",
+              "empty",
+              "available",
+              "unavailable"
+            ]
+          },
+          "last_backup_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "warnings": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errors": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "public_tls": {
+            "$ref": "#/components/schemas/PublicTLS"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublicConfig": {
+        "type": "object",
+        "required": [
+          "PROJECT_NAME",
+          "CLUSTER_SLUG",
+          "CLUSTER_NODES",
+          "DOMAIN",
+          "HTTPS_PORT",
+          "SFTP_PORT",
+          "FTPS_PORT",
+          "ADMIN_SSH_NET",
+          "WORM_RETENTION_MODE",
+          "WORM_RETENTION_DAYS",
+          "LIGAMENT_2FA_ENABLED",
+          "LIGAMENT_2FA_API_URL",
+          "LIGAMENT_2FA_FAIL_OPEN",
+          "FAILOVER_MODE",
+          "ARBITER_IP",
+          "BACKUP_S3_ENDPOINT",
+          "BACKUP_S3_REGION",
+          "BACKUP_S3_BUCKET"
+        ],
+        "properties": {
+          "PROJECT_NAME": {
+            "type": "string"
+          },
+          "CLUSTER_SLUG": {
+            "type": "string"
+          },
+          "CLUSTER_NODES": {
+            "type": "string"
+          },
+          "DOMAIN": {
+            "type": "string"
+          },
+          "HTTPS_PORT": {
+            "type": "string"
+          },
+          "SFTP_PORT": {
+            "type": "string"
+          },
+          "FTPS_PORT": {
+            "type": "string"
+          },
+          "ADMIN_SSH_NET": {
+            "type": "string"
+          },
+          "WORM_RETENTION_MODE": {
+            "type": "string"
+          },
+          "WORM_RETENTION_DAYS": {
+            "type": "string"
+          },
+          "LIGAMENT_2FA_ENABLED": {
+            "type": "string"
+          },
+          "LIGAMENT_2FA_API_URL": {
+            "type": "string"
+          },
+          "LIGAMENT_2FA_FAIL_OPEN": {
+            "type": "string"
+          },
+          "FAILOVER_MODE": {
+            "type": "string"
+          },
+          "ARBITER_IP": {
+            "type": "string"
+          },
+          "BACKUP_S3_ENDPOINT": {
+            "type": "string"
+          },
+          "BACKUP_S3_REGION": {
+            "type": "string"
+          },
+          "BACKUP_S3_BUCKET": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Overview": {
+        "type": "object",
+        "required": [
+          "installed",
+          "inventory",
+          "orchestrator_pubkey",
+          "backup_configured",
+          "config",
+          "health",
+          "health_state",
+          "checked_at",
+          "health_error"
+        ],
+        "properties": {
+          "installed": {
+            "type": "boolean"
+          },
+          "inventory": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeInventory"
+            }
+          },
+          "orchestrator_pubkey": {
+            "type": "string"
+          },
+          "backup_configured": {
+            "type": "boolean"
+          },
+          "config": {
+            "$ref": "#/components/schemas/PublicConfig"
+          },
+          "health": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClusterHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "health_state": {
+            "type": "string",
+            "enum": [
+              "unchecked",
+              "checking",
+              "fresh",
+              "stale",
+              "unavailable"
+            ]
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "health_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConnectNode": {
+        "type": "object",
+        "required": [
+          "ip"
+        ],
+        "properties": {
+          "ip": {
+            "description": "DNS-имя или IPv4. Поле сохраняет историческое имя `ip`.",
+            "type": "string"
+          },
+          "ssh_port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "default": 22
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "writeOnly": true
+          },
+          "dc": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "auto_join": {
+            "type": "boolean",
+            "default": false
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "edge",
+              "quorum"
+            ],
+            "default": "edge"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConnectedNode": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "ok",
+              "message",
+              "joined_live",
+              "task_id"
+            ],
+            "properties": {
+              "ok": {
+                "const": true
+              },
+              "message": {
+                "type": "string"
+              },
+              "joined_live": {
+                "const": true
+              },
+              "task_id": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "ok",
+              "message",
+              "joined_live",
+              "cluster_nodes"
+            ],
+            "properties": {
+              "ok": {
+                "const": true
+              },
+              "message": {
+                "type": "string"
+              },
+              "joined_live": {
+                "const": false
+              },
+              "cluster_nodes": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "RemoveNode": {
+        "type": "object",
+        "required": [
+          "node"
+        ],
+        "properties": {
+          "node": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RemovedNode": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "ok",
+              "removed_preinstall",
+              "cluster_nodes"
+            ],
+            "properties": {
+              "ok": {
+                "const": true
+              },
+              "removed_preinstall": {
+                "const": true
+              },
+              "cluster_nodes": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "ok",
+              "removed_preinstall",
+              "task_id"
+            ],
+            "properties": {
+              "ok": {
+                "const": true
+              },
+              "removed_preinstall": {
+                "const": false
+              },
+              "task_id": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "ReplaceNode": {
+        "type": "object",
+        "required": [
+          "node",
+          "new_ip"
+        ],
+        "properties": {
+          "node": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "new_ip": {
+            "description": "DNS-имя или IPv4. Поле сохраняет историческое имя `ip`.",
+            "type": "string"
+          },
+          "ssh_port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "default": 22
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReplacedNode": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "ok",
+              "replaced_preinstall",
+              "cluster_nodes"
+            ],
+            "properties": {
+              "ok": {
+                "const": true
+              },
+              "replaced_preinstall": {
+                "const": true
+              },
+              "cluster_nodes": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "ok",
+              "replaced_preinstall",
+              "task_id"
+            ],
+            "properties": {
+              "ok": {
+                "const": true
+              },
+              "replaced_preinstall": {
+                "const": false
+              },
+              "task_id": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "ConfigurationUpdate": {
+        "type": "object",
+        "properties": {
+          "CLUSTER_NODES": {
+            "description": "Записи `fqdn:dc:node`, разделённые пробелами.",
+            "type": "string"
+          },
+          "DOMAIN": {
+            "description": "Публичное DNS-имя файлового клиента.",
+            "type": "string"
+          },
+          "HTTPS_PORT": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              {
+                "type": "string",
+                "pattern": "^[0-9]{1,5}$"
+              }
+            ]
+          },
+          "SFTP_PORT": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              {
+                "type": "string",
+                "pattern": "^[0-9]{1,5}$"
+              }
+            ]
+          },
+          "FTPS_PORT": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              {
+                "type": "string",
+                "pattern": "^[0-9]{1,5}$"
+              }
+            ]
+          },
+          "ADMIN_SSH_NET": {
+            "description": "Одна или несколько подсетей CIDR.",
+            "type": "string"
+          },
+          "WORM_RETENTION_MODE": {
+            "type": "string",
+            "enum": [
+              "COMPLIANCE",
+              "GOVERNANCE"
+            ]
+          },
+          "WORM_RETENTION_DAYS": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 36500
+              },
+              {
+                "type": "string",
+                "pattern": "^[0-9]{1,5}$"
+              }
+            ]
+          },
+          "LIGAMENT_2FA_ENABLED": {
+            "type": "string",
+            "enum": [
+              "true",
+              "false"
+            ]
+          },
+          "LIGAMENT_2FA_API_URL": {
+            "type": "string"
+          },
+          "LIGAMENT_2FA_FAIL_OPEN": {
+            "type": "string",
+            "enum": [
+              "true",
+              "false"
+            ]
+          },
+          "FAILOVER_MODE": {
+            "type": "string",
+            "enum": [
+              "dns",
+              "floating-ip",
+              "hybrid"
+            ]
+          },
+          "ARBITER_IP": {
+            "description": "DNS-имя или IPv4. Поле сохраняет историческое имя `ip`.",
+            "type": "string"
+          },
+          "CF_DNS_API_TOKEN": {
+            "type": "string",
+            "format": "password",
+            "writeOnly": true
+          },
+          "LIGAMENT_2FA_API_TOKEN": {
+            "type": "string",
+            "format": "password",
+            "writeOnly": true
+          },
+          "BACKUP_S3_ENDPOINT": {
+            "type": "string"
+          },
+          "BACKUP_S3_REGION": {
+            "type": "string"
+          },
+          "BACKUP_S3_BUCKET": {
+            "type": "string"
+          },
+          "BACKUP_S3_ACCESS_KEY": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "BACKUP_S3_SECRET_KEY": {
+            "type": "string",
+            "format": "password",
+            "writeOnly": true
+          },
+          "BACKUP_ENCRYPTION_KEY": {
+            "type": "string",
+            "format": "password",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewS3Folder": {
+        "type": "object",
+        "required": [
+          "name",
+          "endpoint",
+          "bucket",
+          "access_key",
+          "secret_key"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "endpoint": {
+            "description": "HTTPS URL с DNS-именем внешнего S3.",
+            "type": "string",
+            "format": "uri"
+          },
+          "bucket": {
+            "type": "string",
+            "minLength": 1
+          },
+          "region": {
+            "type": "string",
+            "default": "us-east-1"
+          },
+          "access_key": {
+            "type": "string",
+            "minLength": 1,
+            "writeOnly": true
+          },
+          "secret_key": {
+            "type": "string",
+            "format": "password",
+            "writeOnly": true,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "S3FolderCreated": {
+        "type": "object",
+        "required": [
+          "ok",
+          "name"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UserFolder": {
+        "type": "object",
+        "required": [
+          "virtual_path"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "virtual_path": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "User": {
+        "type": "object",
+        "required": [
+          "username"
+        ],
+        "properties": {
+          "username": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "quota_size": {
+            "type": "integer"
+          },
+          "used_quota_size": {
+            "type": "integer"
+          },
+          "virtual_folders": {
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UserFolder"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "S3Folder": {
+        "type": "object",
+        "required": [
+          "name",
+          "description"
+        ],
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "Users": {
+        "type": "object",
+        "required": [
+          "installed",
+          "users"
+        ],
+        "properties": {
+          "installed": {
+            "type": "boolean"
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/User"
+            }
+          },
+          "folders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/S3Folder"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateUser": {
+        "type": "object",
+        "required": [
+          "username"
+        ],
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1
+          },
+          "profile": {
+            "description": "`dual`, `work-only`, `worm-only` или `ext:<имя-папки>`.",
+            "type": "string",
+            "default": "dual"
+          },
+          "quota_gb": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "description": "Число ГБ в строковом виде.",
+                "type": "string"
+              }
+            ]
+          },
+          "ssh_key": {
+            "description": "Публичный SSH-ключ.",
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "writeOnly": true
+          },
+          "require_2fa": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "UserCreated": {
+        "type": "object",
+        "required": [
+          "ok",
+          "username",
+          "password"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "description": "Выданный или переданный при создании пароль. Может быть пустым при входе по SSH-ключу.",
+            "type": "string",
+            "format": "password"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UserAction": {
+        "type": "object",
+        "required": [
+          "username",
+          "action"
+        ],
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "disable",
+              "enable",
+              "disconnect",
+              "set-quota"
+            ]
+          },
+          "quota_gb": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "description": "Число ГБ в строковом виде.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "TaskSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "status",
+          "rc",
+          "started",
+          "lines"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "success",
+              "failed"
+            ]
+          },
+          "rc": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "started": {
+            "type": "number",
+            "description": "Unix timestamp начала задачи."
+          },
+          "lines": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "Tasks": {
+        "type": "object",
+        "required": [
+          "tasks"
+        ],
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskSummary"
+            },
+            "maxItems": 10
+          }
+        },
+        "additionalProperties": false
+      },
+      "TaskLog": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "status",
+          "rc",
+          "elapsed_sec",
+          "next_offset",
+          "lines"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "success",
+              "failed"
+            ]
+          },
+          "rc": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "elapsed_sec": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next_offset": {
+            "type": "integer"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "TaskStart": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "preflight",
+                  "install",
+                  "install-resume",
+                  "sync-config",
+                  "prepare-client-audit",
+                  "verify-sprint1",
+                  "pki-status",
+                  "pki-rotate",
+                  "backup-incr",
+                  "backup-full",
+                  "backup-verify",
+                  "upgrade",
+                  "self-update"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "ip",
+              "dc"
+            ],
+            "properties": {
+              "action": {
+                "const": "scale-add"
+              },
+              "ip": {
+                "description": "DNS-имя или IPv4. Поле сохраняет историческое имя `ip`.",
+                "type": "string"
+              },
+              "dc": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "edge",
+                  "quorum"
+                ],
+                "default": "edge"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "TaskStarted": {
+        "type": "object",
+        "required": [
+          "ok",
+          "task_id"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "task_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AuditEvent": {
+        "type": "object",
+        "required": [
+          "event_id",
+          "received_at",
+          "event_at",
+          "node",
+          "username",
+          "operation",
+          "protocol",
+          "client_address",
+          "path",
+          "target_path",
+          "size_bytes",
+          "elapsed_ms",
+          "connection_id",
+          "method",
+          "login_type",
+          "failed"
+        ],
+        "properties": {
+          "event_id": {
+            "type": "string"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "event_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Время действия из журнала SFTPGo, приведённое к UTC."
+          },
+          "node": {
+            "type": "string"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "protocol": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "size_bytes": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "elapsed_ms": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "connection_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "login_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "failed": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AuditPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "from",
+          "to",
+          "nodes"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditEvent"
+            },
+            "maxItems": 100
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Имена нод из инвентаря контроллера."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpenApiDocument": {
+        "type": "object",
+        "required": [
+          "openapi",
+          "info",
+          "paths"
+        ],
+        "properties": {
+          "openapi": {
+            "type": "string"
+          },
+          "info": {
+            "type": "object"
+          },
+          "paths": {
+            "type": "object"
+          },
+          "components": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  }
+}

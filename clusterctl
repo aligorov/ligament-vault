@@ -144,6 +144,9 @@ show_help() {
         backup)
             echo "Использование: ./${CLI_NAME} backup <incr|full|verify-restore|--verify> [--dry-run]"
             ;;
+        audit)
+            echo "Использование: ./${CLI_NAME} audit prepare [--dry-run]"
+            ;;
         lab)
             echo "./${CLI_NAME} lab up [--provider auto|lima|multipass] [--with-arbiter] [--dns-zone lab.test]"
             echo "./${CLI_NAME} lab verify [--with-backup] | lab status | lab down"
@@ -175,6 +178,7 @@ Day-1 (Приемка и Локальный стенд):
 
 Day-2 (Эксплуатация, Клиенты, PKI и DR):
   user           Управление клиентами SFTPGo (/work + /worm, квоты, ключи, 2FA)
+  audit          Подключение журнала действий клиентов
   pki            Мониторинг и бесшовная ротация mTLS сертификатов (status/rotate)
   scale          Масштабирование (add/replace/remove/expand-disk)
   panel          Управление веб-панелью и обновление кода через Git
@@ -500,6 +504,19 @@ main() {
             local bmode="${cmd_args[0]:-incr}"
             [[ "${bmode}" == "--verify" ]] && bmode="verify-restore"
             bash "${OPS_DIR}/backup-job.sh" "${bmode}"
+            ;;
+        audit)
+            if [[ "${cmd_args[0]:-}" != prepare ]] || (( ${#cmd_args[@]} != 1 )); then
+                show_help audit >&2
+                exit 1
+            fi
+            if [[ "$DRY_RUN" != true && ! -f "${CONFIG_ROOT}/.cluster_installed" ]]; then
+                log_error "Сначала завершите установку кластера."
+                exit 1
+            fi
+            acquire_ops_lock "audit-prepare"
+            trap 'release_ops_lock' EXIT
+            bash "${OPS_DIR}/prepare-client-audit.sh"
             ;;
         dr)
             log_info "═══ ${PROJECT_NAME}: Disaster Recovery ═══"

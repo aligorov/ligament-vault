@@ -45,8 +45,10 @@
     header {
       background: rgba(19,26,42,.9); backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--card-border); padding: 14px 28px;
-      display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 20;
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+      position: sticky; top: 0; z-index: 20;
     }
+    .header-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     .nav-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
     .tab-btn {
       background: transparent; color: var(--muted); border: 1px solid transparent;
@@ -78,6 +80,29 @@
     .overview-table { overflow-x: auto; }
     .overview-table table { min-width: 960px; }
     #tab-dashboard h3 { flex-wrap: wrap; gap: 8px; }
+    .audit-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .audit-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .audit-heading h2 { font-size: 20px; }
+    .audit-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px 12px; }
+    .audit-search { grid-column: 1 / -1; }
+    .audit-filters label { margin-top: 4px; }
+    .audit-presets { margin: 12px 0 6px; }
+    .audit-presets button[aria-pressed="true"] { border-color: var(--accent); background: #233568; }
+    .audit-table { overflow-x: auto; }
+    .audit-table table { min-width: 920px; }
+    .audit-path { max-width: 280px; overflow-wrap: anywhere; }
+    .audit-time { white-space: nowrap; }
+    .audit-status { min-height: 21px; margin: 10px 0; font-size: 13px; color: var(--muted); }
+    .audit-status[data-error="true"] { color: #f87171; }
+    #auditSetup { margin-bottom: 12px; color: var(--muted); font-size: 13px; }
+    #auditMore:disabled { opacity: .6; cursor: wait; }
+    .audit-dialog {
+      margin: auto; width: min(560px, calc(100% - 32px)); max-height: 85vh; overflow: auto;
+      padding: 20px; border: 1px solid var(--card-border); border-radius: 14px; color: var(--text); background: var(--card);
+    }
+    .audit-dialog::backdrop { background: rgba(5, 8, 15, .72); }
+    .audit-details { display: grid; grid-template-columns: minmax(115px, .35fr) 1fr; gap: 8px 14px; overflow-wrap: anywhere; }
+    .audit-details dt { color: var(--muted); }
     /* Forms & Buttons */
     label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
     input, select, textarea {
@@ -159,15 +184,17 @@
   <header>
     <div class="brand" style="margin:0;"><span class="brand-badge">LV</span> <span id="hdrTitle">Ligament Vault</span></div>
     <div class="nav-tabs">
-      <button class="tab-btn active" onclick="switchTab('dashboard', this)">Обзор и Узлы</button>
-      <button class="tab-btn" onclick="switchTab('users', this)">Пользователи и WORM</button>
-      <button class="tab-btn" onclick="switchTab('setup', this)">Установка и Масштаб</button>
-      <button class="tab-btn" onclick="switchTab('settings', this)">Настройки и 2FA</button>
-      <button class="tab-btn" onclick="switchTab('console', this)">Консоль задач <span id="taskBadge" class="badge b-warn hidden">RUN</span></button>
+      <button class="tab-btn active" id="nav-dashboard" onclick="switchTab('dashboard')">Обзор и Узлы</button>
+      <button class="tab-btn" id="nav-users" onclick="switchTab('users')">Пользователи и WORM</button>
+      <button class="tab-btn" id="nav-audit" onclick="switchTab('audit')">Журнал действий</button>
+      <button class="tab-btn" id="nav-setup" onclick="switchTab('setup')">Установка и Масштаб</button>
+      <button class="tab-btn" id="nav-settings" onclick="switchTab('settings')">Настройки и 2FA</button>
+      <button class="tab-btn" id="nav-console" onclick="switchTab('console')">Консоль задач <span id="taskBadge" class="badge b-warn hidden">RUN</span></button>
     </div>
-    <div style="display:flex;gap:8px;align-items:center;">
+    <div class="header-actions">
       <button class="btn btn-sec btn-sm" onclick="runTask('self-update')" title="Подтянуть свежую версию с GitHub">⬇️ Обновить панель</button>
       <a id="webClientLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-sec btn-sm">Файловый клиент (:443) ↗</a>
+      <a href="/api/v1/openapi.json" target="_blank" rel="noopener noreferrer" class="btn btn-sec btn-sm">OpenAPI</a>
       <button class="btn btn-sec btn-sm" onclick="logout()">Выйти</button>
     </div>
   </header>
@@ -178,7 +205,7 @@
       <h3>🚀 Кластер еще не развернут — запустите мастер установки!</h3>
       <p style="color:var(--muted);font-size:14px;">Укажите IP ваших 3 серверов во вкладке «Установка и Масштаб» и нажмите одну кнопку «Развернуть кластер».</p>
       <div class="btn-row">
-        <button class="btn" onclick="document.querySelectorAll('.tab-btn')[2].click()">Открыть мастер установки →</button>
+        <button class="btn" onclick="switchTab('setup')">Открыть мастер установки →</button>
       </div>
     </div>
 
@@ -269,7 +296,88 @@
       </div>
     </section>
 
-    <!-- ВКЛАДКА 3: МАСТЕР УСТАНОВКИ И МАСШТАБИРОВАНИЕ -->
+    <section id="tab-audit" class="hidden" aria-labelledby="auditTitle">
+      <div class="card">
+        <div class="audit-heading">
+          <h2 id="auditTitle">Журнал действий</h2>
+          <button type="button" id="auditRefresh" class="btn btn-sec">Обновить</button>
+        </div>
+        <form id="auditForm">
+          <div class="audit-filters">
+            <div class="audit-search">
+              <label for="auditSearch">Поиск в журнале</label>
+              <input id="auditSearch" name="q" type="search" maxlength="128" autocomplete="off"
+                     placeholder="Логин, IP, путь к файлу или ID соединения" />
+            </div>
+            <div>
+              <label for="auditClient">Точный логин</label>
+              <input id="auditClient" name="client" maxlength="128" autocomplete="off" placeholder="Все клиенты" />
+            </div>
+            <div>
+              <label for="auditOperation">Действие</label>
+              <select id="auditOperation" name="operation"><option value="">Все действия</option></select>
+            </div>
+            <div>
+              <label for="auditResult">Результат</label>
+              <select id="auditResult" name="result">
+                <option value="">Любой результат</option><option value="ok">Успешно</option><option value="error">Ошибки</option>
+              </select>
+            </div>
+            <div>
+              <label for="auditProtocol">Протокол</label>
+              <select id="auditProtocol" name="protocol">
+                <option value="">Все протоколы</option><option>SFTP</option><option>FTP</option><option>FTPS</option><option>SSH</option>
+                <option>HTTP</option><option>HTTPS</option><option>DAV</option><option>WebDAV</option><option>SCP</option>
+              </select>
+            </div>
+            <div>
+              <label for="auditNode">Нода</label>
+              <select id="auditNode" name="node"><option value="">Все ноды</option></select>
+            </div>
+          </div>
+          <div class="audit-toolbar audit-presets" role="group" aria-label="Период журнала">
+            <button type="button" class="btn btn-sec btn-sm" data-audit-period="1" aria-pressed="true">24 часа</button>
+            <button type="button" class="btn btn-sec btn-sm" data-audit-period="7" aria-pressed="false">7 дней</button>
+            <button type="button" class="btn btn-sec btn-sm" data-audit-period="custom" aria-pressed="false">Свой период</button>
+          </div>
+          <div id="auditDates" class="audit-filters hidden">
+            <div><label for="auditFrom">С (местное время)</label><input id="auditFrom" type="datetime-local" /></div>
+            <div><label for="auditTo">По (местное время)</label><input id="auditTo" type="datetime-local" /></div>
+          </div>
+          <div class="audit-toolbar">
+            <button type="submit" class="btn btn-sm">Найти</button>
+            <button type="button" class="btn btn-sec btn-sm" id="auditReset">Сбросить</button>
+          </div>
+        </form>
+        <p class="audit-status" id="auditStatus" role="status" aria-live="polite"></p>
+        <div id="auditSetup" class="audit-toolbar hidden">
+          <button type="button" class="btn btn-sec btn-sm" id="auditPrepare">Подключить журнал</button>
+          <span>Если SFTPGo требуется перенастройка, клиентам может понадобиться повторное подключение.</span>
+        </div>
+        <div class="audit-table">
+          <table aria-label="Действия клиентов" id="auditTable">
+            <thead><tr>
+              <th scope="col">Время приёма</th><th scope="col">Клиент</th><th scope="col">Действие</th>
+              <th scope="col">Путь</th><th scope="col">Результат</th><th scope="col">Протокол</th>
+              <th scope="col">Адрес клиента</th><th scope="col">Нода</th><th scope="col">Детали</th>
+            </tr></thead>
+            <tbody id="auditBody"></tbody>
+          </table>
+        </div>
+        <div class="btn-row">
+          <button type="button" id="auditMore" class="btn btn-sec hidden">Показать ещё</button>
+        </div>
+      </div>
+      <dialog id="auditDialog" class="audit-dialog" aria-labelledby="auditDialogTitle">
+        <div class="audit-heading">
+          <h2 id="auditDialogTitle">Детали события</h2>
+          <form method="dialog"><button class="btn btn-sec btn-sm" autofocus>Закрыть</button></form>
+        </div>
+        <dl id="auditDetails" class="audit-details"></dl>
+      </dialog>
+    </section>
+
+    <!-- МАСТЕР УСТАНОВКИ И МАСШТАБИРОВАНИЕ -->
     <section id="tab-setup" class="hidden">
       <div class="grid grid-2">
         <div class="card" style="border-color:#3556a8;">
@@ -473,6 +581,35 @@
   let overviewData = null;
   let overviewTimer = null;
   let overviewRequest = 0;
+  let auditPeriod = "1";
+  let auditPending = null;
+  let auditDebounce = null;
+  let auditPage = null;
+  let auditCount = 0;
+
+  const auditForm = document.getElementById("auditForm");
+  const auditBody = document.getElementById("auditBody");
+  const auditTable = document.getElementById("auditTable");
+  const auditDialog = document.getElementById("auditDialog");
+  const auditDetails = document.getElementById("auditDetails");
+  const auditStatus = document.getElementById("auditStatus");
+  const auditNode = document.getElementById("auditNode");
+  const auditMore = document.getElementById("auditMore");
+  const auditActions = new Map([
+    ["login", "Вход"], ["connection_failed", "Отказ подключения"],
+    ["Upload", "Загрузка"], ["Download", "Скачивание"], ["Rename", "Переименование"],
+    ["Remove", "Удаление"], ["Mkdir", "Создание папки"], ["Rmdir", "Удаление папки"],
+    ["Symlink", "Создание ссылки"], ["Chmod", "Изменение прав"], ["Chown", "Смена владельца"],
+    ["Chtimes", "Изменение времени"], ["Copy", "Копирование"],
+  ]);
+  const auditTimeFormat = new Intl.DateTimeFormat("ru-RU", {
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+    second: "2-digit", timeZoneName: "short",
+  });
+  const auditNumberFormat = new Intl.NumberFormat("ru-RU");
+  for (const [value, label] of auditActions) {
+    document.getElementById("auditOperation").add(new Option(label, value));
+  }
 
   function escHtml(s) {
     return String(s ?? "")
@@ -488,16 +625,25 @@
     if (CSRF) headers["X-CSRF-Token"] = CSRF;
     const r = await fetch(path, { ...opts, headers });
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(data.error || `HTTP ${r.status}`), { code: data.code, status: r.status });
     return data;
   }
 
-  function switchTab(name, btn) {
+  function switchTab(name) {
     document.querySelectorAll("section[id^='tab-']").forEach(s => s.classList.add("hidden"));
     document.getElementById(`tab-${name}`).classList.remove("hidden");
     document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-    if (btn) btn.classList.add("active");
+    document.getElementById(`nav-${name}`).classList.add("active");
     if (name === "users") loadUsers();
+    if (name === "audit") {
+      if (!auditNode.options.length || auditNode.options.length === 1) {
+        updateAuditNodes((overviewData?.inventory || []).map(n => n.node));
+      }
+      loadAudit();
+    } else {
+      stopAuditRequest();
+      closeAuditDetails();
+    }
     if (name === "dashboard") {
       const needsCheck = !overviewData || (overviewData.installed && overviewData.health_state === "unchecked");
       loadOverview(Boolean(needsCheck), false);
@@ -532,6 +678,9 @@
   };
 
   async function logout() {
+    stopAuditRequest();
+    closeAuditDetails();
+    auditBody.replaceChildren();
     await api("/api/v1/auth/logout", { method: "POST" }).catch(() => {});
     location.reload();
   }
@@ -552,6 +701,229 @@
       }
     } catch (_) {}
   }
+
+  function stopAuditRequest() {
+    clearTimeout(auditDebounce);
+    auditPending?.abort();
+    auditPending = null;
+    auditTable.removeAttribute("aria-busy");
+    auditMore.disabled = false;
+  }
+
+  function closeAuditDetails() {
+    if (auditDialog.open) auditDialog.close();
+    auditDetails.replaceChildren();
+  }
+
+  function setAuditStatus(message, error = false, needsSetup = false) {
+    auditStatus.textContent = message;
+    auditStatus.dataset.error = String(error);
+    const setup = document.getElementById("auditSetup");
+    setup.classList.toggle("hidden", overviewData?.installed !== true && !needsSetup);
+    document.getElementById("auditPrepare").textContent = needsSetup ? "Подключить журнал" : "Проверить сбор событий";
+  }
+
+  function setAuditPeriod(period) {
+    auditPeriod = period;
+    const isCustom = period === "custom";
+    document.getElementById("auditDates").classList.toggle("hidden", !isCustom);
+    for (const button of auditForm.querySelectorAll("[data-audit-period]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.auditPeriod === period));
+    }
+    if (isCustom && !document.getElementById("auditFrom").value) {
+      const now = new Date();
+      const inputValue = date => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      document.getElementById("auditFrom").value = inputValue(new Date(now.getTime() - 86400000));
+      document.getElementById("auditTo").value = inputValue(now);
+    }
+  }
+
+  function resetAuditFilters(client = "") {
+    auditForm.reset();
+    setAuditPeriod("1");
+    document.getElementById("auditClient").value = client;
+  }
+
+  function auditFilters() {
+    const now = Date.now();
+    const from = auditPeriod === "custom" ? new Date(document.getElementById("auditFrom").value)
+      : new Date(now - Number(auditPeriod) * 86400000);
+    const to = auditPeriod === "custom" ? new Date(document.getElementById("auditTo").value) : new Date(now);
+    if (!Number.isFinite(+from) || !Number.isFinite(+to) || +from >= +to || to - from > 31 * 86400000) {
+      throw new Error("Укажите начало и конец периода. Максимум 31 день.");
+    }
+    const params = new URLSearchParams({ from: from.toISOString(), to: to.toISOString(), limit: "50" });
+    for (const [key, value] of new FormData(auditForm)) {
+      if (value.trim()) params.set(key, value.trim());
+    }
+    return params;
+  }
+
+  function updateAuditNodes(nodes) {
+    const selected = auditNode.value;
+    const options = [new Option("Все ноды", "")];
+    for (const name of new Set(nodes)) {
+      if (typeof name === "string" && name) options.push(new Option(name, name));
+    }
+    if (selected && !options.some(option => option.value === selected)) options.push(new Option(selected, selected));
+    auditNode.replaceChildren(...options);
+    auditNode.value = selected;
+  }
+
+  function auditTime(value) {
+    if (!value) return "—";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "—" : auditTimeFormat.format(date);
+  }
+
+  function auditLabel(event) {
+    return auditActions.get(event.operation) || event.operation || "—";
+  }
+
+  function auditResult(event) {
+    if (event.failed === true) return event.operation === "connection_failed" ? "Отказ" : "Ошибка";
+    return event.failed === false ? "Успешно" : "—";
+  }
+
+  function auditMetric(value, unit) {
+    return typeof value === "number" ? `${auditNumberFormat.format(value)} ${unit}` : "—";
+  }
+
+  function showAuditDetails(event) {
+    closeAuditDetails();
+    const fields = [
+      ["Клиент", event.username], ["Действие", auditLabel(event)], ["Результат", auditResult(event)],
+      ["Время события", auditTime(event.event_at)], ["Время приёма", auditTime(event.received_at)],
+      ["Протокол", event.protocol], ["Адрес клиента", event.client_address], ["Нода", event.node],
+      ["Способ входа", event.login_type || event.method], ["Исходный путь", event.path], ["Целевой путь", event.target_path],
+      ["Размер", auditMetric(event.size_bytes, "байт")], ["Длительность", auditMetric(event.elapsed_ms, "мс")],
+      ["ID соединения", event.connection_id],
+    ];
+    for (const [label, value] of fields) {
+      const term = document.createElement("dt");
+      const description = document.createElement("dd");
+      term.textContent = label;
+      description.textContent = value || "—";
+      auditDetails.append(term, description);
+    }
+    auditDialog.showModal();
+  }
+
+  function appendAuditRows(events) {
+    const rows = document.createDocumentFragment();
+    for (const event of events) {
+      const row = document.createElement("tr");
+      for (const value of [auditTime(event.received_at), event.username, auditLabel(event), event.path]) {
+        row.insertCell().textContent = value || "—";
+      }
+      row.cells[0].className = "audit-time";
+      row.cells[3].className = "audit-path";
+      const result = document.createElement("span");
+      const tone = event.failed === true ? "err" : event.failed === false ? "ok" : "neutral";
+      result.className = `badge b-${tone}`;
+      result.textContent = auditResult(event);
+      row.insertCell().append(result);
+      for (const value of [event.protocol, event.client_address, event.node]) {
+        row.insertCell().textContent = value || "—";
+      }
+      const details = document.createElement("button");
+      details.type = "button";
+      details.className = "btn btn-sec btn-sm";
+      details.textContent = "Открыть";
+      details.setAttribute("aria-label", `Детали: ${auditLabel(event)} · ${event.username || "без логина"}`);
+      details.addEventListener("click", () => showAuditDetails(event));
+      row.insertCell().append(details);
+      rows.append(row);
+    }
+    auditBody.append(rows);
+  }
+
+  async function loadAudit(append = false) {
+    if (append && (!auditPage?.cursor || auditPending)) return;
+    stopAuditRequest();
+    if (!append) {
+      closeAuditDetails();
+      auditPage = null;
+      auditCount = 0;
+      auditBody.replaceChildren();
+      auditMore.classList.add("hidden");
+    }
+    let params;
+    try {
+      params = append ? new URLSearchParams(auditPage.params) : auditFilters();
+      if (append) params.set("cursor", auditPage.cursor);
+    } catch (error) {
+      setAuditStatus(error.message, true);
+      return;
+    }
+    const controller = new AbortController();
+    auditPending = controller;
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    auditTable.setAttribute("aria-busy", "true");
+    auditMore.disabled = true;
+    setAuditStatus(append ? "Загружаем следующую страницу…" : "Загружаем журнал…");
+    try {
+      const data = await api(`/api/v1/audit/events?${params}`, { signal: controller.signal });
+      if (auditPending !== controller) return;
+      if (!Array.isArray(data.items)) throw new Error("Панель получила неполный ответ журнала.");
+      if (Array.isArray(data.nodes)) updateAuditNodes(data.nodes);
+      appendAuditRows(data.items);
+      auditCount += data.items.length;
+      params.delete("cursor");
+      if (typeof data.from === "string") params.set("from", data.from);
+      if (typeof data.to === "string") params.set("to", data.to);
+      auditPage = { params, cursor: data.next_cursor };
+      auditMore.classList.toggle("hidden", !auditPage.cursor);
+      const hasFilters = ["q", "client", "operation", "result", "protocol", "node"].some(key => params.has(key));
+      setAuditStatus(auditCount ? `Событий на экране: ${auditNumberFormat.format(auditCount)}`
+        : hasFilters ? "По выбранным фильтрам ничего не найдено." : "За выбранный период событий нет.");
+    } catch (error) {
+      if (auditPending !== controller) return;
+      const message = {
+        audit_not_ready: "Журнал ещё не подключён.",
+        audit_unavailable: "Журнал временно недоступен. Повторите запрос.",
+      }[error.code];
+      const needsSetup = error.code === "audit_not_ready" && overviewData?.installed !== false;
+      setAuditStatus(error.name === "AbortError" ? "Журнал не ответил вовремя. Повторите запрос."
+        : message || (error.status === 401 ? "Сеанс завершился. Войдите в панель ещё раз." : error.message), true, needsSetup);
+    } finally {
+      clearTimeout(timeout);
+      if (auditPending === controller) {
+        auditPending = null;
+        auditTable.removeAttribute("aria-busy");
+        auditMore.disabled = false;
+      }
+    }
+  }
+
+  auditForm.addEventListener("submit", event => {
+    event.preventDefault();
+    loadAudit();
+  });
+  auditForm.addEventListener("input", event => {
+    if (event.target.type !== "search" && event.target.id !== "auditClient") return;
+    stopAuditRequest();
+    closeAuditDetails();
+    auditMore.classList.add("hidden");
+    auditDebounce = setTimeout(loadAudit, 300);
+  });
+  auditForm.addEventListener("change", event => {
+    if (event.target.tagName === "SELECT" || event.target.type === "datetime-local") loadAudit();
+  });
+  auditForm.addEventListener("click", event => {
+    const period = event.target.closest("[data-audit-period]")?.dataset.auditPeriod;
+    if (!period || period === auditPeriod) return;
+    setAuditPeriod(period);
+    loadAudit();
+  });
+  document.getElementById("auditReset").addEventListener("click", () => {
+    resetAuditFilters();
+    loadAudit();
+  });
+  document.getElementById("auditRefresh").addEventListener("click", () => loadAudit());
+  document.getElementById("auditPrepare").addEventListener("click", () => runTask("prepare-client-audit"));
+  auditMore.addEventListener("click", () => loadAudit(true));
+  auditDialog.addEventListener("close", () => { if (!auditDialog.open) auditDetails.replaceChildren(); });
 
   function applyOverviewConfig(d) {
     const c = d.config;
@@ -748,7 +1120,7 @@
       if (res.task_id) {
         activeTaskId = res.task_id; pollOffset = 0;
         document.getElementById("consoleOut").textContent = "";
-        document.querySelectorAll(".tab-btn")[4].click();
+        switchTab("console");
         pollTask();
       } else {
         await loadOverview(false);
@@ -779,7 +1151,7 @@
       if (res.task_id) {
         activeTaskId = res.task_id; pollOffset = 0;
         document.getElementById("consoleOut").textContent = "";
-        document.querySelectorAll(".tab-btn")[4].click();
+        switchTab("console");
         pollTask();
       } else {
         await loadOverview(false);
@@ -814,9 +1186,11 @@
           <td>${st}</td>
           <td>${escHtml(q)}</td>
           <td><code>${escHtml(vfs)}</code></td>
-          <td style="display:flex;gap:6px;">
-            <button class="btn btn-sec btn-sm" onclick="userAction('${toggleAct}','${escHtml(u.username)}')">${toggleLbl}</button>
-            <button class="btn btn-sec btn-sm" onclick="userAction('disconnect','${escHtml(u.username)}')">Сброс сессий</button>
+          <td><div class="audit-toolbar">
+            <button class="btn btn-sec btn-sm" data-user-action="${toggleAct}" data-username="${escHtml(u.username)}">${toggleLbl}</button>
+            <button class="btn btn-sec btn-sm" data-user-action="disconnect" data-username="${escHtml(u.username)}">Сброс сессий</button>
+            <button class="btn btn-sec btn-sm" data-user-action="audit" data-username="${escHtml(u.username)}">Открыть журнал</button>
+          </div>
           </td>
         </tr>`;
       }).join("") || '<tr><td colspan="5" style="color:var(--muted);">Клиентов пока нет</td></tr>';
@@ -824,6 +1198,18 @@
       tbody.innerHTML = `<tr><td colspan="5" style="color:var(--err);">${escHtml(e.message)}</td></tr>`;
     }
   }
+
+  document.getElementById("usersBody").addEventListener("click", event => {
+    const button = event.target.closest("[data-user-action]");
+    if (!button) return;
+    const { userAction: action, username } = button.dataset;
+    if (action === "audit") {
+      resetAuditFilters(username);
+      switchTab("audit");
+    } else {
+      userAction(action, username);
+    }
+  });
 
   document.getElementById("addUserForm").onsubmit = async (e) => {
     e.preventDefault();
@@ -956,7 +1342,7 @@
         activeTaskId = res.task_id;
         pollOffset = 0;
         document.getElementById("consoleOut").textContent = "";
-        document.querySelectorAll(".tab-btn")[4].click();
+        switchTab("console");
         pollTask();
       } else {
         msg.className = "msg b-ok";
@@ -983,7 +1369,7 @@
       activeTaskId = res.task_id;
       pollOffset = 0;
       document.getElementById("consoleOut").textContent = "";
-      document.querySelectorAll(".tab-btn")[4].click();
+      switchTab("console");
       pollTask();
     } catch (e) {
       alert(e.message);

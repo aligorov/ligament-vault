@@ -8,6 +8,14 @@ import sys
 from config_db import Store
 
 
+def client_audit_config(cfg, name):
+    return {"node": name, "postgres": {
+        "host": "127.0.0.1", "port": cfg["HAPROXY_PG_PORT"], "user": "client_logger", "dbname": "postgres",
+        "password": cfg["AUDIT_DB_PASSWORD"], "sslmode": "verify-full", "sslrootcert": "/certs/ca.crt",
+        "sslcert": "/certs/pg-client.crt", "sslkey": "/certs/pg-client.key", "connect_timeout": 3,
+        "options": "-c statement_timeout=5000"}}
+
+
 def render(root, output, name, profiles):
     cfg = Store(root).read(True)
     out = Path(output)
@@ -26,11 +34,7 @@ def render(root, output, name, profiles):
         {"username":admin, "password":hashed, "status":1, "permissions":["*"]}]}))
     (out / "hooks/ligament-2fa.json").write_text(json.dumps(
         {k:v for k,v in cfg.items() if k.startswith("LIGAMENT_2FA_") or k == "CLUSTER_SLUG"}))
-    (out / "client-audit.json").write_text(json.dumps({"node":name, "postgres":{
-        "host":"127.0.0.1", "port":cfg["HAPROXY_PG_PORT"], "user":"client_logger", "dbname":"postgres",
-        "password":cfg["AUDIT_DB_PASSWORD"], "sslmode":"verify-full", "sslrootcert":"/certs/ca.crt",
-        "sslcert":"/certs/pg-client.crt", "sslkey":"/certs/pg-client.key", "connect_timeout":3,
-        "options":"-c statement_timeout=5000"}}))
+    (out / "client-audit.json").write_text(json.dumps(client_audit_config(cfg, name)))
 
 
 if __name__ == "__main__":
