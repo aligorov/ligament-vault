@@ -2100,8 +2100,8 @@ issue_lego_certificate() (
     [[ -n "$email" && "$email" != admin@company.com ]] || email="admin@${DOMAIN}"
     image_ref=$(resolve_image_ref "$LEGO_IMAGE" "${LEGO_DIGEST:-}")
     ensure_local_image "$image_ref" || return 1
-    run_or_dry docker run --rm -v "${staging}:/lego" "${LEGO_ARGS[@]}" "$image_ref" \
-        --accept-tos --email "$email" --dns "${DNS_PROVIDER}" --domains "$DOMAIN" --path /lego "${args[@]}" || return 1
+    run_or_dry docker run --rm -v "${staging}:/var/lib/lego" "${LEGO_ARGS[@]}" "$image_ref" \
+        --accept-tos --email "$email" --dns "${DNS_PROVIDER}" --domains "$DOMAIN" --path /var/lib/lego "${args[@]}" || return 1
     [[ "${DRY_RUN:-false}" != true ]] || return 0
     openssl x509 -in "$staging/certificates/${DOMAIN}.crt" -checkend 0 -noout >/dev/null || return 1
     [[ -s "$staging/certificates/${DOMAIN}.key" ]] || return 1

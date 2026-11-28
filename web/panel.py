@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import shlex
+import signal
 import socket
 import ssl
 import subprocess
@@ -20,6 +21,7 @@ import sys
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -42,6 +44,8 @@ MAX_FAILED_LOGINS = 10
 FAIL_WINDOW_SEC = 300
 MAX_TASKS_KEEP = 20
 MAX_TASK_LOG_LINES = 5000
+OVERVIEW_MAX_AGE = 120
+OVERVIEW_TIMEOUT = 75
 
 
 def read_config():
@@ -50,6 +54,155 @@ def read_config():
 
 def read_secrets_dict():
     return Store(CONFIG_ROOT).read(include_secrets=True)
+
+
+def node_inventory(raw):
+    nodes = []
+    for entry in raw.split():
+        fields = entry.split(":")
+        if len(fields) == 3:
+            address, dc, name = fields
+            nodes.append({"node": name, "ip": address, "dc": dc})
+    return nodes
+
+
+def parse_cluster_health(output, inventory):
+    expected = sorted((node["node"], node["ip"], node["dc"]) for node in inventory)
+    for line in reversed(output.splitlines()):
+        if line.lstrip().startswith("{"):
+            health = json.loads(line)
+            nodes = health.get("nodes")
+            if (isinstance(nodes, list)
+                    and all(isinstance(node, dict) and node.get("ssh") in ("OK", "DOWN")
+                            and all(isinstance(node.get(key), str) for key in ("node", "ip", "dc"))
+                            for node in nodes)
+                    and sorted((node["node"], node["ip"], node["dc"]) for node in nodes) == expected
+                    and type(health.get("errors")) is int and health["errors"] >= 0
+                    and type(health.get("warnings")) is int and health["warnings"] >= 0
+                    and isinstance(health.get("swfs_replication_healthy"), bool)):
+                return health
+            break
+    raise ValueError("Некорректный ответ проверки узлов")
+
+
+def run_cluster_health():
+    command = [os.path.join(REPO_DIR, "ligactl"), "status", "--json"]
+    with subprocess.Popen(command, cwd=REPO_DIR, env={**os.environ, "CONFIG_ROOT": CONFIG_ROOT},
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          text=True, errors="replace", start_new_session=True) as process:
+        try:
+            output, _ = process.communicate(timeout=OVERVIEW_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            # Stop the entire probe, including SSH processes started by the CLI.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.communicate()
+            raise
+    return output
+
+
+def probe_public_tls(domain, port):
+    unavailable = {"state": "unavailable", "days_remaining": None}
+    try:
+        port = int(port)
+        if not valid_node_address(domain) or domain == "files.company.com" or not 1 <= port <= 65535:
+            return unavailable
+        peer = subprocess.run(
+            ["openssl", "s_client", "-connect", f"{domain}:{port}", "-servername", domain,
+             "-verify_hostname", domain, "-verify_return_error"],
+            input="", capture_output=True, text=True, timeout=6,
+        )
+        if peer.returncode:
+            diagnostics = f"{peer.stdout}\n{peer.stderr}".lower()
+            if "verify error" in diagnostics or "verification error" in diagnostics:
+                return {"state": "invalid", "days_remaining": None}
+            return unavailable
+        certificate = re.search(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
+                                peer.stdout, re.DOTALL)
+        if certificate is None:
+            return unavailable
+        expiry = subprocess.run(
+            ["openssl", "x509", "-noout", "-enddate"], input=certificate.group(0) + "\n",
+            capture_output=True, text=True, timeout=2, check=True,
+        ).stdout.strip()
+        if not expiry.startswith("notAfter="):
+            return unavailable
+        days = int((ssl.cert_time_to_seconds(expiry.removeprefix("notAfter=")) - time.time()) // 86400)
+        return {"state": "valid", "days_remaining": days}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return unavailable
+
+
+class ClusterOverview:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.context = None
+        self.running = False
+        self.health = None
+        self.checked_at = None
+        self.checked_monotonic = None
+        self.error = None
+
+    def _poll(self, context, inventory, domain, port):
+        health = None
+        error = None
+        try:
+            health = parse_cluster_health(run_cluster_health(), inventory)
+            health["public_tls"] = probe_public_tls(domain, port)
+        except subprocess.TimeoutExpired:
+            error = "Время опроса узлов истекло. Проверьте доступность узлов по SSH."
+        except ValueError:
+            error = "Команда проверки не вернула данные по всем узлам. Проверьте `ligactl status --json`."
+        except OSError:
+            error = "Не удалось запустить проверку узлов."
+        finally:
+            with self.lock:
+                self.running = False
+                if self.context is context:
+                    self.error = error
+                    if health is not None and error is None:
+                        self.health = health
+                        self.checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                        self.checked_monotonic = time.monotonic()
+
+    def view(self, config, installed, inventory, start):
+        fingerprint = (installed, tuple(sorted(config.items())))
+        with self.lock:
+            if self.context is None or self.context[0] != fingerprint:
+                # A new context must not receive an in-flight result for an old configuration.
+                self.context = (fingerprint,)
+                self.health = None
+                self.checked_at = None
+                self.checked_monotonic = None
+                self.error = None
+            configured = bool(inventory) and all(valid_node_address(node["ip"]) for node in inventory)
+            if installed and start and configured and not self.running:
+                worker = threading.Thread(target=self._poll, args=(
+                    self.context, inventory, config.get("DOMAIN", ""), config.get("HTTPS_PORT", "443"),
+                ), daemon=True, name="cluster-overview")
+                try:
+                    worker.start()
+                except RuntimeError:
+                    self.error = "Не удалось запустить проверку узлов."
+                else:
+                    self.running = True
+                    self.error = None
+            if installed and not configured:
+                state, error = "unavailable", "Проверьте адреса узлов в настройках кластера."
+            elif installed and self.running:
+                state, error = "checking", None
+            elif self.health is None:
+                state, error = ("unavailable" if self.error else "unchecked"), self.error
+            else:
+                stale = self.error or time.monotonic() - self.checked_monotonic >= OVERVIEW_MAX_AGE
+                state, error = ("stale" if stale else "fresh"), self.error
+            return {"health": self.health, "health_state": state,
+                    "checked_at": self.checked_at, "health_error": error}
+
+
+CLUSTER_OVERVIEW = ClusterOverview()
 
 
 def get_admin_credentials():
@@ -430,29 +583,9 @@ class PanelHandler(BaseHTTPRequestHandler):
             cenv = read_config()
             installed = os.path.exists(os.path.join(CONFIG_ROOT, ".cluster_installed"))
             nodes_raw = cenv.get("CLUSTER_NODES", "")
-            health = {"nodes": [], "swfs_replication_healthy": True, "ssl_days_remaining": "N/A", "last_backup": "N/A", "warnings": 0, "errors": 0}
-            qs = parse_qs(parsed.query)
-            if installed and "FIXME" not in nodes_raw and qs.get("live", ["0"])[0] == "1":
-                res = subprocess.run(
-                    [os.path.join(REPO_DIR, "ligactl"), "status", "--json"],
-                    cwd=REPO_DIR,
-                    env={**os.environ, "CONFIG_ROOT": CONFIG_ROOT},
-                    capture_output=True,
-                    text=True,
-                    timeout=35,
-                )
-                for line in reversed(res.stdout.splitlines()):
-                    if line.startswith("{"):
-                        try:
-                            health = json.loads(line)
-                        except Exception:
-                            pass
-                        break
-            else:
-                for entry in nodes_raw.split():
-                    parts = entry.split(":")
-                    if len(parts) >= 3:
-                        health["nodes"].append({"node": parts[2], "ip": parts[0], "dc": parts[1], "patroni_role": "NOT_INSTALLED" if not installed else "IDLE"})
+            inventory = node_inventory(nodes_raw)
+            start_probe = parse_qs(parsed.query).get("live") == ["1"]
+            overview = CLUSTER_OVERVIEW.view(cenv, installed, inventory, start_probe)
 
             pubkey = get_orchestrator_pubkey()
             senv = read_secrets_dict()
@@ -463,6 +596,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                 200,
                 {
                     "installed": installed,
+                    "inventory": inventory,
                     "orchestrator_pubkey": pubkey,
                     "backup_configured": backup_configured,
                     "config": {
@@ -485,7 +619,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                         "BACKUP_S3_REGION": senv.get("BACKUP_S3_REGION", "us-east-1"),
                         "BACKUP_S3_BUCKET": senv.get("BACKUP_S3_BUCKET", ""),
                     },
-                    "health": health,
+                    **overview,
                 },
             )
             return
@@ -867,7 +1001,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                 "backup-full": ("Полный бэкап БД + SeaweedFS", ["bash", os.path.join(REPO_DIR, "scripts/ops/backup-job.sh"), "full"]),
                 "backup-verify": ("Проверка восстановления из внешнего S3 (verify-restore)", ["bash", os.path.join(REPO_DIR, "scripts/ops/backup-job.sh"), "verify-restore"]),
                 "upgrade": ("Rolling-обновление кластера", [ligactl, "upgrade", "--yes"]),
-                "self-update": ("Обновление Ligament Vault с GitHub", ["bash", "-c", f"git -C '{REPO_DIR}' fetch --quiet origin main && git -C '{REPO_DIR}' reset --hard origin/main >/dev/null && chmod +x '{REPO_DIR}'/ligactl '{REPO_DIR}'/clusterctl '{REPO_DIR}'/web/panel.py '{REPO_DIR}'/scripts/lib/*.sh '{REPO_DIR}'/scripts/stages/*.sh '{REPO_DIR}'/scripts/ops/*.sh '{REPO_DIR}'/scripts/verify/*.sh '{REPO_DIR}'/scripts/hooks/*.sh && echo '✅ Код обновлен! Перезапускаем веб-панель...' && (nohup bash -c 'sleep 1 && systemctl restart ligament-vault-ui' >/dev/null 2>&1 &)"]),
+                "self-update": ("Обновление Ligament Vault с GitHub", [ligactl, "panel", "update", "--defer-restart"]),
             }
             if action == "scale-add":
                 ip = str(body.get("ip", "")).strip()

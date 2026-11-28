@@ -66,7 +66,13 @@ if [[ -d "${INSTALL_DIR}/.git" ]]; then
         rm -rf "$migration_dir"
         trap - EXIT
     fi
-    git -C "${INSTALL_DIR}" merge --ff-only FETCH_HEAD
+    target_commit=$(git -C "${INSTALL_DIR}" rev-parse FETCH_HEAD)
+    if git -C "${INSTALL_DIR}" cat-file -e "${target_commit}:scripts/ops/update-panel.py" 2>/dev/null; then
+        git -C "${INSTALL_DIR}" show "${target_commit}:scripts/ops/update-panel.py" | \
+            python3 - --repo "${INSTALL_DIR}" --ref "${target_commit}"
+    else
+        git -C "${INSTALL_DIR}" merge --ff-only "${target_commit}"
+    fi
 else
     [[ ! -e "${INSTALL_DIR}" || -z "$(ls -A "${INSTALL_DIR}")" ]] || err "Каталог установки занят: ${INSTALL_DIR}"
     git clone --depth 1 "${REPO_URL}" "${INSTALL_DIR}"

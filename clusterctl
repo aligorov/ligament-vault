@@ -129,6 +129,9 @@ show_help() {
         scale)
             echo "Использование: ./${CLI_NAME} scale <add|replace|remove|expand-disk> [опции]"
             ;;
+        panel)
+            echo "Использование: ./${CLI_NAME} panel <status|start|stop|restart|update>"
+            ;;
         upgrade)
             echo "Использование: ./${CLI_NAME} upgrade [--dry-run] [--yes] [--resume] [--component all|etcd|patroni|swfs|sftpgo]"
             ;;
@@ -174,6 +177,7 @@ Day-2 (Эксплуатация, Клиенты, PKI и DR):
   user           Управление клиентами SFTPGo (/work + /worm, квоты, ключи, 2FA)
   pki            Мониторинг и бесшовная ротация mTLS сертификатов (status/rotate)
   scale          Масштабирование (add/replace/remove/expand-disk)
+  panel          Управление веб-панелью и обновление кода через Git
   upgrade        Rolling-обновление по control.sqlite3
   rollback       Откат на .rollback_state
   backup         Бэкапы БД и SeaweedFS во внешний S3 (incr/full/verify-restore)
@@ -444,8 +448,23 @@ main() {
                 start|stop|restart)
                     run_or_dry systemctl "${psub}" ligament-vault-ui.service
                     ;;
+                update)
+                    local restart_mode="${cmd_args[1]:-}"
+                    if (( ${#cmd_args[@]} > 2 )) || [[ -n "$restart_mode" && "$restart_mode" != --defer-restart ]]; then
+                        log_error "Использование: ./${CLI_NAME} panel update"
+                        exit 1
+                    fi
+                    run_or_dry python3 "${OPS_DIR}/update-panel.py"
+                    if [[ "$restart_mode" == --defer-restart ]]; then
+                        run_or_dry systemd-run --quiet --on-active=2s --timer-property=AccuracySec=1s --collect \
+                            /usr/bin/systemctl restart ligament-vault-ui.service
+                        log_info "Панель перезапускается. Обновите страницу и войдите снова."
+                    else
+                        run_or_dry systemctl restart ligament-vault-ui.service
+                    fi
+                    ;;
                 *)
-                    log_error "Использование: ./${CLI_NAME} panel <status|start|stop|restart>"
+                    show_help panel >&2
                     exit 1
                     ;;
             esac

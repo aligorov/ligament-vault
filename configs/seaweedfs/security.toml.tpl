@@ -23,6 +23,8 @@ key  = "/certs/swfs-master.key"
 allowed_commonNames = "swfs-master,swfs-volume,swfs-filer,swfs-s3,swfs-admin,swfs-worker,swfs-client"
 
 [grpc.volume]
+client_cert = "/certs/swfs-client.crt"
+client_key  = "/certs/swfs-client.key"
 cert = "/certs/swfs-volume.crt"
 key  = "/certs/swfs-volume.key"
 allowed_commonNames = "swfs-master,swfs-filer,swfs-admin,swfs-worker,swfs-client"

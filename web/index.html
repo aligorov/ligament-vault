@@ -70,6 +70,14 @@
     .b-ok { background: rgba(16,185,129,.15); color: #34d399; border: 1px solid rgba(16,185,129,.35); }
     .b-warn { background: rgba(245,158,11,.15); color: #fbbf24; border: 1px solid rgba(245,158,11,.35); }
     .b-err { background: rgba(239,68,68,.15); color: #f87171; border: 1px solid rgba(239,68,68,.35); }
+    .b-neutral { background: #182236; color: var(--muted); border: 1px solid var(--card-border); }
+    .overview-toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+    .overview-status { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+    .overview-status-error { color: var(--warn); }
+    .overview-detail { color: var(--muted); display: block; font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
+    .overview-table { overflow-x: auto; }
+    .overview-table table { min-width: 960px; }
+    #tab-dashboard h3 { flex-wrap: wrap; gap: 8px; }
     /* Forms & Buttons */
     label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
     input, select, textarea {
@@ -89,6 +97,7 @@
     .btn-ok:hover { background: #047857; }
     .btn-err { background: #dc2626; }
     .btn-sm { padding: 5px 10px; font-size: 12px; }
+    #overviewRefresh:disabled { opacity: .65; }
     .btn-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
     /* Tables */
     table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -197,18 +206,21 @@
       <div class="card">
         <h3>
           <span>Узлы гео-кластера</span>
-          <div style="display:flex;gap:8px;">
-            <button class="btn btn-sec btn-sm" onclick="loadOverview(true)">🔄 Живой опрос узлов</button>
+          <div class="overview-toolbar">
+            <button id="overviewRefresh" class="btn btn-sec btn-sm" onclick="loadOverview(true)">🔄 Живой опрос узлов</button>
             <button class="btn btn-sec btn-sm" onclick="runTask('backup-incr')">💾 Бэкап сейчас</button>
             <button class="btn btn-sec btn-sm" onclick="runTask('verify-sprint1')">🛡 Проверить WORM</button>
           </div>
         </h3>
-        <table>
-          <thead>
-            <tr><th>Узел</th><th>Адрес узла</th><th>ДЦ</th><th>PostgreSQL</th><th>HAProxy</th><th>SWFS Volume</th><th>SWFS Filer</th><th>SFTPGo</th><th>Диск / NTP</th><th>Действия</th></tr>
-          </thead>
-          <tbody id="nodesBody"><tr><td colspan="10" style="color:var(--muted);">Загрузка...</td></tr></tbody>
-        </table>
+        <p id="overviewStatus" class="overview-status" role="status">Загружаем список узлов…</p>
+        <div class="overview-table">
+          <table>
+            <thead>
+              <tr><th>Узел</th><th>Адрес узла</th><th>ДЦ</th><th>PostgreSQL</th><th>etcd</th><th>HAProxy</th><th>SWFS Volume</th><th>SWFS Filer</th><th>SFTPGo</th><th>Диск / NTP</th><th>Действия</th></tr>
+            </thead>
+            <tbody id="nodesBody"><tr><td colspan="11" style="color:var(--muted);">Загрузка…</td></tr></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -458,6 +470,9 @@
   let CUR_CONFIG = {};
   let activeTaskId = null;
   let pollOffset = 0;
+  let overviewData = null;
+  let overviewTimer = null;
+  let overviewRequest = 0;
 
   function escHtml(s) {
     return String(s ?? "")
@@ -483,6 +498,12 @@
     document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
     if (btn) btn.classList.add("active");
     if (name === "users") loadUsers();
+    if (name === "dashboard") {
+      const needsCheck = !overviewData || (overviewData.installed && overviewData.health_state === "unchecked");
+      loadOverview(Boolean(needsCheck), false);
+    } else {
+      clearTimeout(overviewTimer);
+    }
   }
 
   function copyText(t) {
@@ -518,7 +539,7 @@
   async function initApp() {
     document.getElementById("loginView").classList.add("hidden");
     document.getElementById("appView").classList.remove("hidden");
-    await loadOverview(false);
+    await loadOverview(true, true);
     // Автоподхват активной фоновой задачи даже после обновления страницы (F5)!
     try {
       const tl = await api("/api/v1/tasks");
@@ -532,8 +553,7 @@
     } catch (_) {}
   }
 
-  async function loadOverview(live = false) {
-    const d = await api(`/api/v1/overview?live=${live ? 1 : 0}`);
+  function applyOverviewConfig(d) {
     const c = d.config;
     CUR_CONFIG = c || {};
     document.getElementById("hdrTitle").textContent = c.PROJECT_NAME || "Ligament Vault";
@@ -565,35 +585,160 @@
       document.getElementById("sshKeyCmd").textContent =
         `mkdir -p /root/.ssh && chmod 700 /root/.ssh && echo '${d.orchestrator_pubkey}' >> /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys`;
     }
+  }
 
+  function overviewTime(value) {
+    if (!value) return "";
+    const date = new Date(typeof value === "number" && value < 1e12 ? value * 1000 : value);
+    return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("ru-RU");
+  }
+
+  function overviewBadge(text, tone = "neutral") {
+    return `<span class="badge b-${tone}">${escHtml(text)}</span>`;
+  }
+
+  function overviewMetric(id, text, tone = "neutral", detail = "") {
+    document.getElementById(id).innerHTML = overviewBadge(text, tone) +
+      (detail ? `<span class="overview-detail">${escHtml(detail)}</span>` : "");
+  }
+
+  function renderOverviewHealth(d) {
     const h = d.health;
-    document.getElementById("stCluster").innerHTML = !d.installed
-      ? '<span class="badge b-warn">Ожидает установки</span>'
-      : (h.errors > 0 ? '<span class="badge b-err">Ошибка</span>' : '<span class="badge b-ok">Активен</span>');
-    document.getElementById("stSwfs").innerHTML = h.swfs_replication_healthy
-      ? '<span class="badge b-ok">100% В норме</span>'
-      : '<span class="badge b-warn">Требует внимания</span>';
-    document.getElementById("stSsl").textContent = h.ssl_days_remaining;
-    document.getElementById("stBackup").textContent = h.last_backup;
+    const state = d.health_state || "unchecked";
+    const checkedAt = overviewTime(d.checked_at);
+    const checked = checkedAt ? `Последняя проверка: ${checkedAt}` : "";
+    const notice = document.getElementById("overviewStatus");
+    const button = document.getElementById("overviewRefresh");
+    const fresh = state === "fresh";
+    const checking = state === "checking";
+    const failed = state === "unavailable" || (state === "stale" && d.health_error);
+    const labels = {
+      unchecked: "Ожидает проверки",
+      checking: "Проверяем узлы…",
+      fresh: "",
+      stale: "Данные устарели",
+      unavailable: "Опрос недоступен",
+    };
+    const status = d.installed === false ? "Кластер ещё не установлен" : labels[state];
+    notice.textContent = [status, d.health_error, checked].filter(Boolean).join(" · ");
+    notice.classList.toggle("overview-status-error", Boolean(failed));
+    button.disabled = checking || d.installed === false;
+    button.textContent = checking ? "Проверяем узлы…" : failed ? "↻ Повторить опрос" : "↻ Живой опрос узлов";
 
+    let clusterStatus = status || "Нет данных о состоянии";
+    let clusterTone = failed ? "warn" : "neutral";
+    if (fresh && Number.isInteger(h?.errors) && Number.isInteger(h?.warnings)) {
+      const publicTlsWarning = h.public_tls &&
+        (h.public_tls.state !== "valid" || h.public_tls.days_remaining < 14);
+      if (h.errors > 0) [clusterStatus, clusterTone] = ["Ошибка", "err"];
+      else if (h.warnings > 0 || publicTlsWarning) [clusterStatus, clusterTone] = ["Есть предупреждения", "warn"];
+      else [clusterStatus, clusterTone] = ["В норме", "ok"];
+    }
+    overviewMetric("stCluster", clusterStatus, clusterTone);
+
+    const pending = d.installed === false ? "Нет данных" : status || "Нет данных";
+    const policy = h?.swfs_replication_policy;
+    const policyDetails = { "100": "2 копии в разных ЦОД", "200": "3 копии в разных ЦОД" };
+    const policyDescription = [policy ? `Политика ${policy}` : "", policyDetails[policy]].filter(Boolean).join(" · ");
+    const replicated = h?.swfs_replication_healthy;
+    overviewMetric("stSwfs", typeof replicated === "boolean" ? (replicated ? "В норме" : "Требует внимания") : pending,
+      fresh && typeof replicated === "boolean" ? (replicated ? "ok" : "warn") : "neutral", policyDescription);
+
+    const tls = h?.public_tls;
+    const days = tls?.days_remaining;
+    let tlsText = pending;
+    let tlsTone = "neutral";
+    if (tls?.state === "valid" && Number.isFinite(days)) {
+      tlsText = `${days} дн.`;
+      if (fresh) tlsTone = days < 14 ? "warn" : "ok";
+    } else if (tls?.state === "invalid") {
+      tlsText = "Сертификат недействителен";
+      if (fresh) tlsTone = "err";
+    } else if (tls?.state === "unavailable") {
+      tlsText = "Не удалось проверить";
+      if (fresh) tlsTone = "warn";
+    }
+    overviewMetric("stSsl", tlsText, tlsTone);
+
+    const backupLabels = { not_configured: "Не настроен", empty: "Бэкап не найден", unavailable: "Не удалось проверить" };
+    const backup = h?.backup_status;
+    const backupText = backup === "available" ? (h.last_backup || "Бэкап найден") : (backupLabels[backup] || pending);
+    const backupTone = !fresh || !backup ? "neutral" : (backup === "available" ? "ok" : "warn");
+    overviewMetric("stBackup", backupText, backupTone, backup === "available" ? overviewTime(h.last_backup_at) : "");
+
+    const nodeMetrics = new Map((h?.nodes || []).map(n => [n.node, n]));
+    const inventory = d.inventory || [];
+    const roles = { primary: "Основной", master: "Основной", replica: "Реплика", standby_leader: "Резервный лидер", DOWN: "Недоступен", ERR: "Ошибка" };
+    const service = value => ({ OK: "В норме", DOWN: "Недоступен", ERR: "Ошибка", SKIP: "Не голосует" }[value] || value || "—");
     const tbody = document.getElementById("nodesBody");
-    tbody.innerHTML = (h.nodes || []).map(n => `
+    tbody.innerHTML = inventory.map(n => {
+      const candidate = nodeMetrics.get(n.node);
+      const observed = candidate?.ip === n.ip ? candidate : {};
+      const sshDown = observed.ssh === "DOWN";
+      const metrics = sshDown ? {} : observed;
+      const role = metrics.patroni_role;
+      const primaryOrReplica = ["primary", "master", "replica"].includes(role);
+      const failedRole = ["DOWN", "ERR"].includes(role);
+      const roleTone = !fresh || !role ? "neutral" : (primaryOrReplica ? "ok" : (failedRole ? "err" : "warn"));
+      return `
       <tr>
-        <td><b>${escHtml(n.node)}</b></td>
+        <td><b>${escHtml(n.node)}</b>${sshDown ? '<span class="overview-detail">SSH недоступен</span>' : ""}</td>
         <td><code>${escHtml(n.ip)}</code></td>
         <td>${escHtml(n.dc)}</td>
-        <td><span class="badge ${n.patroni_role === 'primary' || n.patroni_role === 'master' ? 'b-ok' : 'b-warn'}">${escHtml(n.patroni_role || '—')}</span></td>
-        <td>${escHtml(n.haproxy || '—')}</td>
-        <td>${escHtml(n.swfs_volume || '—')}</td>
-        <td>${escHtml(n.swfs_filer || '—')}</td>
-        <td>${escHtml(n.sftpgo || '—')}</td>
-        <td>${escHtml(n.disk_root || '—')} / ${escHtml(n.ntp_offset || '—')}</td>
+        <td>${overviewBadge(roles[role] || role || "—", roleTone)}</td>
+        <td>${escHtml(service(metrics.etcd))}</td>
+        <td>${escHtml(service(metrics.haproxy))}</td>
+        <td>${escHtml(service(metrics.swfs_volume))}</td>
+        <td>${escHtml(service(metrics.swfs_filer))}</td>
+        <td>${escHtml(service(metrics.sftpgo))}</td>
+        <td>${escHtml(metrics.disk_root || "—")} / ${escHtml(metrics.ntp_offset || "—")}</td>
         <td style="display:flex;gap:6px;">
-          <button class="btn btn-sec btn-sm" onclick="replaceNodePrompt('${escHtml(n.node)}','${escHtml(n.ip)}')" title="Заменить сервер">🔄 Заменить</button>
-          <button class="btn btn-err btn-sm" onclick="removeNode('${escHtml(n.node)}','${escHtml(n.ip)}')" title="Удалить узел">🗑</button>
+          <button class="btn btn-sec btn-sm" data-node-action="replace" data-node="${escHtml(n.node)}" data-ip="${escHtml(n.ip)}" title="Заменить сервер">🔄 Заменить</button>
+          <button class="btn btn-err btn-sm" data-node-action="remove" data-node="${escHtml(n.node)}" data-ip="${escHtml(n.ip)}" title="Удалить узел">🗑</button>
         </td>
       </tr>
-    `).join("") || '<tr><td colspan="10">Узлы не заданы</td></tr>';
+    `;
+    }).join("") || `<tr><td colspan="11">${d.installed === null ? "Список узлов недоступен" : "Узлы не заданы"}</td></tr>`;
+  }
+
+  document.getElementById("nodesBody").addEventListener("click", event => {
+    const button = event.target.closest("button[data-node-action]");
+    if (!button) return;
+    const { nodeAction, node, ip } = button.dataset;
+    if (nodeAction === "replace") replaceNodePrompt(node, ip);
+    else if (nodeAction === "remove") removeNode(node, ip);
+  });
+
+  async function loadOverview(live = false, includeConfig = !live) {
+    const request = ++overviewRequest;
+    clearTimeout(overviewTimer);
+    if (live) {
+      document.getElementById("overviewRefresh").disabled = true;
+      if (overviewData?.installed) renderOverviewHealth({ ...overviewData, health_state: "checking", health_error: null });
+    }
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 10000);
+    try {
+      const d = await api(live ? "/api/v1/overview?live=1" : "/api/v1/overview", { signal: controller.signal });
+      if (request !== overviewRequest) return;
+      overviewData = d;
+      if (includeConfig || !Object.keys(CUR_CONFIG).length) applyOverviewConfig(d);
+      renderOverviewHealth(d);
+      if (!document.getElementById("tab-dashboard").classList.contains("hidden")) {
+        const delay = d.health_state === "checking" ? 2000 : (d.health_state === "fresh" ? 30000 : 0);
+        if (delay) overviewTimer = setTimeout(() => loadOverview(false, false), delay);
+      }
+    } catch (error) {
+      if (request !== overviewRequest) return;
+      renderOverviewHealth({
+        installed: null,
+        ...overviewData,
+        health_state: overviewData?.health ? "stale" : "unavailable",
+        health_error: error.name === "AbortError" ? "Панель не ответила вовремя" : error.message,
+      });
+    } finally {
+      clearTimeout(deadline);
+    }
   }
 
   async function removeNode(node, ip) {

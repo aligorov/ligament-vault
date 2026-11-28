@@ -43,7 +43,8 @@ check_node_health() {
 
     if [[ "${DRY_RUN:-false}" == "true" ]]; then
         if [[ "${JSON_OUT}" == "true" ]]; then
-            NODES_JSON+=("{\"node\":\"${name}\",\"ip\":\"${ip}\",\"dc\":\"${dc}\",\"status\":\"dry-run\"}")
+            NODES_JSON+=("$(jq -cn --arg node "$name" --arg ip "$ip" --arg dc "$dc" \
+                '{$node, $ip, $dc, status: "dry-run"}')")
         else
             log_info "[DRY-RUN] Диагностика ${name} (${ip}, ${dc})"
         fi
@@ -102,11 +103,52 @@ CHECK_SYNC
     [[ "${haproxy_up}" == "DOWN" || "${sftpgo_up}" == "DOWN" ]]    && WARNINGS=$((WARNINGS + 1))
 
     if [[ "${JSON_OUT}" == "true" ]]; then
-        NODES_JSON+=("{\"node\":\"${name}\",\"ip\":\"${ip}\",\"dc\":\"${dc}\",\"ssh\":\"$ssh_state\",\"etcd\":\"$etcd_state\",\"ntp_offset\":\"${ntp_offset}\",\"disk_root\":\"${disk_pct}\",\"patroni_role\":\"${patroni_role}\",\"swfs_volume\":\"${swfs_vol}\",\"swfs_filer\":\"${swfs_filer}\",\"haproxy\":\"${haproxy_up}\",\"sftpgo\":\"${sftpgo_up}\"}")
+        NODES_JSON+=("$(jq -cn --arg node "$name" --arg ip "$ip" --arg dc "$dc" \
+            --arg ssh "$ssh_state" --arg etcd "$etcd_state" --arg ntp_offset "$ntp_offset" \
+            --arg disk_root "$disk_pct" --arg patroni_role "$patroni_role" --arg swfs_volume "$swfs_vol" \
+            --arg swfs_filer "$swfs_filer" --arg haproxy "$haproxy_up" --arg sftpgo "$sftpgo_up" \
+            '{$node, $ip, $dc, $ssh, $etcd, $ntp_offset, $disk_root, $patroni_role, $swfs_volume, $swfs_filer, $haproxy, $sftpgo}')")
     else
         printf "  %-8s %-15s %-5s NTP:%-9s Disk:%-5s PG:%-8s HAProxy:%-4s Vol:%-4s Filer:%-4s SFTPGo:%s\n" \
             "${name}" "${ip}" "${dc}" "${ntp_offset}" "${disk_pct}" "${patroni_role}" "${haproxy_up}" "${swfs_vol}" "${swfs_filer}" "${sftpgo_up}"
     fi
+}
+
+check_pgbackrest_backup() {
+    local ip="$1" info latest
+    local access_key="${BACKUP_S3_ACCESS_KEY:-}" secret_key="${BACKUP_S3_SECRET_KEY:-}"
+    if [[ -z "$access_key" || "$access_key" == *FIXME* || -z "$secret_key" || "$secret_key" == *FIXME* ||
+          -z "${BACKUP_S3_BUCKET:-}" || -z "${BACKUP_S3_ENDPOINT:-}" ]]; then
+        backup_status=not_configured
+        return 0
+    fi
+    [[ -n "$ip" ]] || return 0
+    if ! info=$(remote_exec_stdin "$ip" "$REMOTE_BASE_DIR" "$CLUSTER_SLUG" 2>/dev/null <<'REMOTE_BACKUP'
+set -euo pipefail
+cd "$1"
+docker compose exec -T -u postgres patroni pgbackrest --stanza="$2" info --output=json
+REMOTE_BACKUP
+    ); then
+        return 0
+    fi
+
+    # pgBackRest can return successful JSON with an error inside the stanza status.
+    if ! latest=$(jq -er --arg stanza "$CLUSTER_SLUG" '
+        .[] | select(.name == $stanza and (.status.code == 0 or .status.code == 2))
+        | select((.backup | type) == "array")
+        | [.backup[] | select(.error != true)] as $backups
+        | if ($backups | length) == 0 then
+            ["empty", "none", ""]
+          else
+            ($backups | max_by(.timestamp.stop // 0)) as $backup
+            | select(($backup.label | type) == "string" and ($backup.label | length) > 0)
+            | ["available", $backup.label,
+                ($backup.timestamp.stop | if type == "number" then todateiso8601 else "" end)]
+          end | @tsv
+    ' <<< "$info" 2>/dev/null); then
+        return 0
+    fi
+    IFS=$'\t' read -r backup_status last_backup last_backup_at <<< "$latest"
 }
 
 if [[ "${JSON_OUT}" != "true" ]]; then
@@ -115,8 +157,11 @@ fi
 for_each_node check_node_health
 
 swfs_repl_ok=true
+swfs_replication_policy="${SWFS_DEFAULT_REPLICATION:-100}"
 ssl_days="N/A"
 last_backup="N/A"
+backup_status=unavailable
+last_backup_at=""
 
 if [[ "${DRY_RUN:-false}" != "true" ]]; then
     if (( PG_PRIMARIES != 1 )); then
@@ -141,7 +186,7 @@ if [[ "${DRY_RUN:-false}" != "true" ]]; then
             swfs_repl_ok=false
             WARNINGS=$((WARNINGS + 1))
             if [[ "${JSON_OUT}" != "true" ]]; then
-                log_warn "SeaweedFS: не подтверждены метки и размещение томов для политики ${SWFS_DEFAULT_REPLICATION:-100}"
+                log_warn "SeaweedFS: не подтверждены метки и размещение томов для политики ${swfs_replication_policy}"
             fi
         else
             if [[ "${JSON_OUT}" != "true" ]]; then
@@ -166,22 +211,31 @@ PYEOF
         WARNINGS=$((WARNINGS + 1))
     fi
 
-    if [[ -n "$local_ip" ]]; then
-        last_backup=$(remote_exec "${local_ip}" "PCID=\$(cd '${REMOTE_BASE_DIR}' && docker compose ps -q patroni | head -n1); [[ -n \"\${PCID}\" ]] && docker exec -u postgres \"\${PCID}\" pgbackrest --stanza='${CLUSTER_SLUG}' info --output=json 2>/dev/null | jq -r '.[0].backup[-1].label // \"none\"' 2>/dev/null || echo 'none'" 2>/dev/null || echo "N/A")
-    fi
-    [[ -z "${last_backup}" || "${last_backup}" == "null" ]] && last_backup="none"
+    check_pgbackrest_backup "$local_ip"
 
     if [[ "${JSON_OUT}" != "true" ]]; then
         log_step "SSL и Бэкапы"
         log_info "  SSL (${DOMAIN}): осталось дней = ${ssl_days}"
-        log_info "  Последний pgBackRest бэкап: ${last_backup}"
+        case "$backup_status" in
+            not_configured) log_info "  pgBackRest: репозиторий не настроен" ;;
+            unavailable)    log_info "  pgBackRest: не удалось проверить репозиторий" ;;
+            *)              log_info "  Последний pgBackRest бэкап: ${last_backup}" ;;
+        esac
     fi
 fi
 
 if [[ "${JSON_OUT}" == "true" ]]; then
-    nodes_joined=$(IFS=,; echo "${NODES_JSON[*]}")
-    printf '{"nodes":[%s],"pg_primaries":%d,"pg_sync_standbys":%s,"pg_sync_target":%d,"etcd_healthy_voters":%d,"etcd_expected_voters":%d,"swfs_replication_healthy":%s,"ssl_days_remaining":"%s","last_backup":"%s","warnings":%d,"errors":%d}\n' \
-        "${nodes_joined}" "$PG_PRIMARIES" "$PG_SYNC_STANDBYS" "${PG_SYNC_STANDBY_COUNT:-0}" "${REACHABLE_VOTERS}" "${EXPECTED_VOTERS}" "${swfs_repl_ok}" "${ssl_days}" "${last_backup}" "${WARNINGS}" "${ERRORS}"
+    nodes_joined=$(IFS=,; printf '%s' "${NODES_JSON[*]-}")
+    jq -cn --argjson nodes "[$nodes_joined]" --argjson pg_primaries "$PG_PRIMARIES" \
+        --argjson pg_sync_standbys "$PG_SYNC_STANDBYS" --argjson pg_sync_target "${PG_SYNC_STANDBY_COUNT:-0}" \
+        --argjson etcd_healthy_voters "$REACHABLE_VOTERS" --argjson etcd_expected_voters "$EXPECTED_VOTERS" \
+        --argjson swfs_replication_healthy "$swfs_repl_ok" --arg swfs_replication_policy "$swfs_replication_policy" \
+        --arg ssl_days_remaining "$ssl_days" --arg last_backup "$last_backup" \
+        --arg backup_status "$backup_status" --arg last_backup_at "$last_backup_at" \
+        --argjson warnings "$WARNINGS" --argjson errors "$ERRORS" \
+        '{$nodes, $pg_primaries, $pg_sync_standbys, $pg_sync_target, $etcd_healthy_voters, $etcd_expected_voters,
+          $swfs_replication_healthy, $swfs_replication_policy, $ssl_days_remaining, $last_backup, $backup_status,
+          last_backup_at: (if $last_backup_at == "" then null else $last_backup_at end), $warnings, $errors}'
 fi
 
 if (( ERRORS > 0 )); then
